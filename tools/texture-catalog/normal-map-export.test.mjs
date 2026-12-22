@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const source = await readFile(new URL("./normal-map-export.js", import.meta.url), "utf8");
+const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+const { createNormalMapZip, createZipArchive, fetchNormalMapPng, normalMapArchivePath, normalMapFilename } = await import(moduleUrl);
+
+const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+
+function parseLocalZipEntries(archive) {
+    const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+    const decoder = new TextDecoder();
+    const entries = [];
+    let offset = 0;
+    while (view.getUint32(offset, true) === 0x04034B50) {
+        const nameLength = view.getUint16(offset + 26, true);
+        const extraLength = view.getUint16(offset + 28, true);
+        const size = view.getUint32(offset + 22, true);
+        const nameStart = offset + 30;
+        const dataStart = nameStart + nameLength + extraLength;
+        const name = decoder.decode(archive.subarray(nameStart, nameStart + nameLength));
+        entries.push({ name, bytes: archive.slice(dataStart, dataStart + size) });
+        offset = dataStart + size;
+    }
+    return entries;
+}
+
+test("normal-map names match their sources and retain archive-relative paths", () => {
+    assert.equal(normalMapFilename("materials/stone.albedo.png"), "stone.albedo_normal.png");
+    assert.equal(normalMapFilename("single"), "single_normal.png");
+    assert.equal(normalMapArchivePath("materials/stone.albedo.png"), "materials/stone.albedo_normal.png");
+    assert.equal(normalMapArchivePath("props\\stone.tga"), "props/stone_normal.png");
+    assert.throws(() => normalMapArchivePath("../outside.png"), /safely/);
+    assert.throws(() => normalMapArchivePath("C:\\outside.png"), /relative/);
+});
+
+test("ZIP writer preserves entry bytes, UTF-8 paths, and standard ZIP headers", () => {
+    const archive = createZipArchive([
+        { name: "materials/stone_normal.png", bytes: pngBytes },
+        { name: "纹理/rock_normal.png", bytes: new Uint8Array([5, 6]) }
+    ]);
+    const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+    assert.equal(view.getUint32(0, true), 0x04034B50);
+    assert.equal(view.getUint16(6, true) & 0x0800, 0x0800);
+    assert.equal(view.getUint32(archive.length - 22, true), 0x06054B50);
+    assert.deepEqual(parseLocalZipEntries(archive), [
+        { name: "materials/stone_normal.png", bytes: pngBytes },
+        { name: "纹理/rock_normal.png", bytes: new Uint8Array([5, 6]) }
+    ]);
+    assert.throws(() => createZipArchive([{ name: "../unsafe.png", bytes: pngBytes }]), /safe relative paths/);
+});
+
+test("bulk ZIP exports keep relative folders and disambiguate exact path collisions", async () => {
+    const requests = [];
+    const archive = await createNormalMapZip([
+        { path: "materials/stone.png", normalMap: { normalUrl: "/normal-loop-output/a/round-01/normal.png" } },
+        { path: "props/stone.png", normalMap: { normalUrl: "/normal-loop-output/b/round-01/normal.png" } },
+        { path: "materials/stone.png", normalMap: { normalUrl: "/normal-loop-output/c/round-01/normal.png" } }
+    ], {
+        baseUrl: "http://localhost:8123/tools/texture-catalog/",
+        fetchImpl: async (url) => {
+            requests.push(String(url));
+            return { ok: true, arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength) };
+        }
+    });
+    assert.deepEqual(requests, [
+        "http://localhost:8123/normal-loop-output/a/round-01/normal.png",
+        "http://localhost:8123/normal-loop-output/b/round-01/normal.png",
+        "http://localhost:8123/normal-loop-output/c/round-01/normal.png"
+    ]);
+    assert.deepEqual(parseLocalZipEntries(archive).map((entry) => entry.name), [
+        "materials/stone_normal.png",
+        "props/stone_normal.png",
+        "materials/stone_normal_2.png"
+    ]);
+    assert.deepEqual(parseLocalZipEntries(archive)[0].bytes, pngBytes);
+});
+
+test("PNG export validates helper origin and PNG bytes", async () => {
+    const downloaded = await fetchNormalMapPng("/normal-loop-output/run/round-01/normal.png", {
+        baseUrl: "http://localhost:8123/tools/texture-catalog/",
+        fetchImpl: async () => ({ ok: true, arrayBuffer: async () => pngBytes.buffer.slice(0) })
+    });
+    assert.deepEqual(downloaded, pngBytes);
+    await assert.rejects(fetchNormalMapPng("https://example.com/image.png", { fetchImpl: async () => ({ ok: true, arrayBuffer: async () => pngBytes.buffer }) }), /local helper/);
+    await assert.rejects(fetchNormalMapPng("/normal-loop-output/run/normal.png", {
+        fetchImpl: async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer })
+    }), /valid PNG/);
+});

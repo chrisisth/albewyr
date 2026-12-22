@@ -1,0 +1,3464 @@
+import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
+import { createDirectoryServices } from "./store.js";
+import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
+import { downloadBytes, createNormalMapZip, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
+import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
+import { scanImages } from "./quality.js";
+import { reviewImage } from "./ai-review.js";
+
+(() => {
+    "use strict";
+
+    const SETTINGS_KEY = "textureCatalogSettings";
+    const MAP_TYPES = ["albedo", "normal", "roughness", "height", "ao", "metallic", "emissive", "mask", "ui", "other", "unknown"];
+    const TILEABLE_VALUES = ["yes", "no", "unknown"];
+    const THINKING_VARIANTS = ["reasoning_effort_none", "chat_template_kwargs_false", "no_think_suffix"];
+    const MAX_ANALYSIS_RETRIES = 7;
+    const MAX_ANALYSIS_ATTEMPTS = MAX_ANALYSIS_RETRIES + 1;
+    const THINKING_PROBE_VARIANTS = [
+        { key: "baseline", label: "Baseline (auto)", thinkingVariant: "" },
+        { key: "reasoning_effort_none", label: 'reasoning_effort: "none"', thinkingVariant: "reasoning_effort_none" },
+        { key: "chat_template_kwargs_false", label: 'chat_template_kwargs: {"enable_thinking": false}', thinkingVariant: "chat_template_kwargs_false" },
+        { key: "no_think_suffix", label: 'User text suffix: "/no_think"', thinkingVariant: "no_think_suffix" }
+    ];
+    const COLOR_SWATCHES = [
+        ["black", 0, 0, 0], ["white", 255, 255, 255], ["gray", 128, 128, 128], ["silver", 192, 192, 192],
+        ["red", 255, 0, 0], ["orange", 255, 165, 0], ["yellow", 255, 255, 0], ["olive", 128, 128, 0],
+        ["green", 0, 128, 0], ["lime", 0, 255, 0], ["teal", 0, 128, 128], ["cyan", 0, 255, 255],
+        ["blue", 0, 0, 255], ["navy", 0, 0, 128], ["purple", 128, 0, 128], ["magenta", 255, 0, 255],
+        ["pink", 255, 192, 203], ["brown", 139, 69, 19], ["tan", 210, 180, 140], ["beige", 245, 245, 220],
+        ["gold", 255, 215, 0], ["maroon", 128, 0, 0], ["cream", 255, 253, 208], ["slate gray", 112, 128, 144]
+    ];
+    const ANALYSIS_SCHEMA = createAnalysisSchema({ mapTypes: MAP_TYPES, tileableValues: TILEABLE_VALUES });
+    const DEFAULT_PROMPT = "You are cataloging a texture or sample image asset for a game or website, not a photograph of a person or holiday. Describe only visible properties and plausible asset use. Return a concise 1–2 sentence description, one useful category, 5–12 searchable tags, the likely material, map type, whether it appears tileable, its main plain-language colors, a usefulness score from 1 to 5, and a concise one-line reason for that score. Do not invent details that cannot be seen. Write all text values in the requested output language.";
+    const DEFAULTS = Object.freeze({
+        serverUrl: "http://localhost:1234",
+        model: "",
+        systemPrompt: DEFAULT_PROMPT,
+        outputLanguage: "English",
+        concurrency: 1,
+        maxImageSize: 1024,
+        maxTokens: 4096,
+        thinkingMode: "auto",
+        verifiedThinkingVariant: "",
+        verifiedThinkingModel: "",
+        includeSubfolders: true,
+        soapBubblesEnabled: true
+    });
+    const BUBBLE_COLORS = Object.freeze(["#B99AEF", "#E98BC1", "#F27D78", "#D8E96B", "#72DCC5", "#65C9E8"]);
+    const KANIZSA_POSITIONS = ["0deg", "60deg", "120deg", "180deg", "240deg", "300deg"];
+    const KANIZSA_DELAYS = ["-6s", "-46.8s", "-54s", "-94.8s", "-102s", "-142.8s"];
+    const parseAnalysisContent = createAnalysisParser({ mapTypes: MAP_TYPES, tileableValues: TILEABLE_VALUES, cleanText, plainColorName });
+
+    const elements = {
+        serverUrl: document.getElementById("server-url"),
+        testConnection: document.getElementById("test-connection"),
+        connectionSettings: document.getElementById("connection-settings"),
+        connectionSettingsSummary: document.getElementById("connection-settings-summary"),
+        modelSelect: document.getElementById("model-select"),
+        systemPrompt: document.getElementById("system-prompt"),
+        resetPrompt: document.getElementById("reset-prompt"),
+        outputLanguage: document.getElementById("output-language"),
+        concurrency: document.getElementById("concurrency"),
+        maxImageSize: document.getElementById("max-image-size"),
+        maxTokens: document.getElementById("max-tokens"),
+        thinkingMode: document.getElementById("thinking-mode"),
+        thinkingHint: document.getElementById("thinking-hint"),
+        probeThinking: document.getElementById("probe-thinking"),
+        probeStatus: document.getElementById("probe-status"),
+        probeResults: document.getElementById("probe-results"),
+        probeResultsBody: document.getElementById("probe-results-body"),
+        probeSelectionHint: document.getElementById("probe-selection-hint"),
+        confirmThinkingVariant: document.getElementById("confirm-thinking-variant"),
+        browserNotice: document.getElementById("browser-notice"),
+        connectionMessage: document.getElementById("connection-message"),
+        saveIndicator: document.getElementById("save-indicator"),
+        includeSubfolders: document.getElementById("include-subfolders"),
+        scanQuality: document.getElementById("scan-quality"),
+        qualityFilter: document.getElementById("quality-filter"),
+        normalFilter: document.getElementById("normal-filter"),
+        aiQualityCheck: document.getElementById("ai-quality-check"),
+        selectAllShown: document.getElementById("select-all-shown"),
+        clearSelection: document.getElementById("clear-selection"),
+        settingsPanel: document.getElementById("settings-panel"),
+        detailQuality: document.getElementById("detail-quality"),
+        deleteSelected: document.getElementById("delete-selected"),
+        deleteDetail: document.getElementById("delete-detail"),
+        deleteDialog: document.getElementById("delete-dialog"),
+        deleteMessage: document.getElementById("delete-message"),
+        deleteConfirm: document.getElementById("delete-confirm"),
+        deleteCancel: document.getElementById("delete-cancel"),
+        qualityScanStatus: document.getElementById("quality-scan-status"),
+        moveSelectedRejected: document.getElementById("move-selected-rejected"),
+        rejectionStatus: document.getElementById("rejection-status"),
+        openFolder: document.getElementById("open-folder"),
+        restoreFolder: document.getElementById("restore-folder"),
+        folderName: document.getElementById("folder-name"),
+        folderStatus: document.getElementById("folder-status"),
+        itemCount: document.getElementById("item-count"),
+        galleryEmpty: document.getElementById("gallery-empty"),
+        galleryGrid: document.getElementById("gallery-grid"),
+        analyzeSelected: document.getElementById("analyze-selected"),
+        analyzeUnanalyzed: document.getElementById("analyze-unanalyzed"),
+        reanalyzeAll: document.getElementById("reanalyze-all"),
+        generateNormalSelected: document.getElementById("generate-normal-selected"),
+        generateNormalAll: document.getElementById("generate-normal-all"),
+        exportSelectedNormal: document.getElementById("export-selected-normal"),
+        normalExportStatus: document.getElementById("normal-export-status"),
+        normalGenerationStatus: document.getElementById("normal-generation-status"),
+        normalGenerationProgressTrack: document.getElementById("normal-generation-progress-track"),
+        normalGenerationProgressFill: document.getElementById("normal-generation-progress-fill"),
+        normalGenerationProgressLabel: document.getElementById("normal-generation-progress-label"),
+        normalGenerationErrors: document.getElementById("normal-generation-errors"),
+        jobToggle: document.getElementById("job-toggle"),
+        jobStatus: document.getElementById("job-status"),
+        progressTrack: document.getElementById("progress-track"),
+        progressFill: document.getElementById("progress-fill"),
+        progressLabel: document.getElementById("progress-label"),
+        jobState: document.getElementById("job-state"),
+        soapBubblesEnabled: document.getElementById("soap-bubbles-enabled"),
+        activeActivity: document.getElementById("active-activity"),
+        activeActivityLoader: document.getElementById("active-activity-loader"),
+        activeActivityText: document.getElementById("active-activity-text"),
+        completionBubbles: document.getElementById("completion-bubbles"),
+        eventLogList: document.getElementById("event-log-list"),
+        eventLogEmpty: document.getElementById("event-log-empty"),
+        runSummary: document.getElementById("run-summary"),
+        runSummaryEntries: document.getElementById("run-summary-entries"),
+        logCount: document.getElementById("log-count"),
+        showReasoning: document.getElementById("show-reasoning"),
+        copyLog: document.getElementById("copy-log"),
+        clearLog: document.getElementById("clear-log"),
+        downloadLog: document.getElementById("download-log"),
+        gallerySearch: document.getElementById("gallery-search"),
+        statusFilter: document.getElementById("status-filter"),
+        categoryFilter: document.getElementById("category-filter"),
+        sortOrder: document.getElementById("sort-order"),
+        exportCsv: document.getElementById("export-csv"),
+        selectedCount: document.getElementById("selected-count"),
+        workspaceLayout: document.querySelector(".workspace-layout"),
+        workspaceDivider: document.getElementById("workspace-divider"),
+        detailPanel: document.getElementById("detail-panel"),
+        detailFilename: document.getElementById("detail-filename"),
+        detailPreview: document.getElementById("detail-preview"),
+        detailPreviewStatus: document.getElementById("detail-preview-status"),
+        detailNormalPreviewFrame: document.getElementById("detail-normal-preview-frame"),
+        detailNormalPreview: document.getElementById("detail-normal-preview"),
+        detailNormalPreviewStatus: document.getElementById("detail-normal-preview-status"),
+        closeDetail: document.getElementById("close-detail"),
+        copyFilename: document.getElementById("copy-filename"),
+        reanalyzeDetail: document.getElementById("reanalyze-detail"),
+        normalOverlap: document.getElementById("normal-overlap"),
+        normalContrast: document.getElementById("normal-contrast"),
+        normalBrightness: document.getElementById("normal-brightness"),
+        normalGrayscale: document.getElementById("normal-grayscale"),
+        normalPreBlur: document.getElementById("normal-pre-blur"),
+        normalStrength: document.getElementById("normal-strength"),
+        normalBlur: document.getElementById("normal-blur"),
+        normalDetail: document.getElementById("normal-detail"),
+        renderNormalMap: document.getElementById("render-normal-map"),
+        exportNormalMap: document.getElementById("export-normal-map"),
+        normalTuningStatus: document.getElementById("normal-tuning-status"),
+        normalPresetSelect: document.getElementById("normal-preset-select"),
+        normalPresetName: document.getElementById("normal-preset-name"),
+        saveNormalPreset: document.getElementById("save-normal-preset"),
+        deleteNormalPreset: document.getElementById("delete-normal-preset"),
+        exportNormalPresets: document.getElementById("export-normal-presets"),
+        normalPresetStatus: document.getElementById("normal-preset-status"),
+        detailDescription: document.getElementById("detail-description"),
+        detailCategory: document.getElementById("detail-category"),
+        detailMaterial: document.getElementById("detail-material"),
+        detailUsefulnessScore: document.getElementById("detail-usefulness-score"),
+        detailUsefulnessReason: document.getElementById("detail-usefulness-reason"),
+        detailMapType: document.getElementById("detail-map-type"),
+        detailTileable: document.getElementById("detail-tileable"),
+        detailColors: document.getElementById("detail-colors"),
+        detailTags: document.getElementById("detail-tags"),
+        detailTagInput: document.getElementById("detail-tag-input"),
+        addDetailTag: document.getElementById("add-detail-tag"),
+        candidateReview: document.getElementById("candidate-review"),
+        candidateReviewStatus: document.getElementById("candidate-review-status"),
+        candidateReviewRows: document.getElementById("candidate-review-rows"),
+        discardCandidate: document.getElementById("discard-candidate"),
+        editedIndicator: document.getElementById("edited-indicator"),
+        saveDetail: document.getElementById("save-detail"),
+        detailDebugEvents: document.getElementById("detail-debug-events"),
+        detailDebugResponse: document.getElementById("detail-debug-response")
+    };
+
+    const NORMAL_PARAMETER_CONTROLS = {
+        overlap: elements.normalOverlap,
+        contrast: elements.normalContrast,
+        brightness: elements.normalBrightness,
+        grayscale: elements.normalGrayscale,
+        pre_blur: elements.normalPreBlur,
+        normal_strength: elements.normalStrength,
+        normal_blur: elements.normalBlur,
+        detail: elements.normalDetail
+    };
+    elements.normalOverlap.replaceChildren(...OVERLAPS.map((overlap) => new Option(overlap, overlap)));
+    elements.normalOverlap.value = DEFAULT_PARAMETERS.overlap;
+    for (const [key, [minimum, maximum]] of Object.entries(PARAMETER_LIMITS)) {
+        const control = NORMAL_PARAMETER_CONTROLS[key];
+        control.min = String(minimum);
+        control.max = String(maximum);
+        control.value = String(DEFAULT_PARAMETERS[key]);
+    }
+    let customNormalPresets = [];
+    let helperNormalPresets = [];
+    try {
+        customNormalPresets = loadCustomPresets(window.localStorage);
+    } catch (error) {
+        elements.normalPresetStatus.textContent = "Browser storage is unavailable; custom presets cannot be loaded.";
+        elements.normalPresetStatus.className = "error";
+    }
+    let selectedNormalPresetId = STANDARD_PRESET.id;
+
+    const workspaceResizer = {
+        minLibraryWidth: 250,
+        maxLibraryWidth: 560,
+        minDetailWidth: 480,
+        dividerWidth: 12,
+        width: 360,
+        dragging: null,
+        narrowViewport: window.matchMedia("(max-width: 900px)"),
+
+        apply(width) {
+            const availableWidth = elements.workspaceLayout.clientWidth;
+            const maxWidth = Math.max(this.minLibraryWidth, Math.min(this.maxLibraryWidth, availableWidth - this.minDetailWidth - this.dividerWidth - 16));
+            this.width = Math.min(maxWidth, Math.max(this.minLibraryWidth, width));
+            elements.workspaceLayout.style.setProperty("--library-column-width", `${this.width}px`);
+            elements.workspaceDivider.setAttribute("aria-valuemin", String(this.minLibraryWidth));
+            elements.workspaceDivider.setAttribute("aria-valuemax", String(maxWidth));
+            elements.workspaceDivider.setAttribute("aria-valuenow", String(this.width));
+            elements.workspaceDivider.setAttribute("aria-valuetext", `Library width ${this.width} pixels`);
+        },
+
+        sync() {
+            const expanded = elements.workspaceLayout.classList.contains("with-detail") && !elements.detailPanel.hidden;
+            const desktop = !this.narrowViewport.matches;
+            const visible = expanded && desktop;
+            elements.workspaceDivider.hidden = !visible;
+            if (!desktop) {
+                elements.workspaceLayout.style.removeProperty("--library-viewport-height");
+                return;
+            }
+            if (expanded) this.apply(this.width);
+            const top = elements.workspaceLayout.getBoundingClientRect().top;
+            const height = Math.max(250, window.innerHeight - top);
+            const currentHeight = Number.parseFloat(elements.workspaceLayout.style.getPropertyValue("--library-viewport-height"));
+            if (!Number.isFinite(currentHeight) || Math.abs(currentHeight - height) > 1) {
+                elements.workspaceLayout.style.setProperty("--library-viewport-height", `${height}px`);
+            }
+        },
+
+        startDrag(event) {
+            if (this.narrowViewport.matches || event.button !== 0) return;
+            event.preventDefault();
+            elements.workspaceDivider.focus({ preventScroll: true });
+            this.dragging = { pointerId: event.pointerId, startX: event.clientX, startWidth: this.width };
+            elements.workspaceDivider.classList.add("is-dragging");
+            elements.workspaceLayout.classList.add("is-resizing");
+            elements.workspaceDivider.setPointerCapture(event.pointerId);
+        },
+
+        moveDrag(event) {
+            if (!this.dragging || event.pointerId !== this.dragging.pointerId) return;
+            this.apply(this.dragging.startWidth + event.clientX - this.dragging.startX);
+        },
+
+        endDrag(event) {
+            if (!this.dragging || event.pointerId !== this.dragging.pointerId) return;
+            this.dragging = null;
+            elements.workspaceDivider.classList.remove("is-dragging");
+            elements.workspaceLayout.classList.remove("is-resizing");
+            if (elements.workspaceDivider.hasPointerCapture(event.pointerId)) elements.workspaceDivider.releasePointerCapture(event.pointerId);
+        },
+
+        adjust(event) {
+            const step = event.shiftKey ? 40 : 10;
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                this.apply(this.width + (event.key === "ArrowRight" ? step : -step));
+            } else if (event.key === "Home") {
+                event.preventDefault();
+                this.apply(this.minLibraryWidth);
+            } else if (event.key === "End") {
+                event.preventDefault();
+                this.apply(this.maxLibraryWidth);
+            }
+        }
+    };
+
+    window.addEventListener("resize", () => workspaceResizer.sync());
+    elements.workspaceDivider.addEventListener("pointerdown", (event) => workspaceResizer.startDrag(event));
+    elements.workspaceDivider.addEventListener("pointermove", (event) => workspaceResizer.moveDrag(event));
+    elements.workspaceDivider.addEventListener("pointerup", (event) => workspaceResizer.endDrag(event));
+    elements.workspaceDivider.addEventListener("pointercancel", (event) => workspaceResizer.endDrag(event));
+    elements.workspaceDivider.addEventListener("keydown", (event) => workspaceResizer.adjust(event));
+    if (window.ResizeObserver) {
+        const layoutObserver = new ResizeObserver(() => workspaceResizer.sync());
+        layoutObserver.observe(document.querySelector(".app-frame"));
+    }
+
+    const settingsStore = {
+        read() {
+            try {
+                const stored = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || "{}");
+                return normalizeSettings(stored);
+            } catch (error) {
+                return { ...DEFAULTS };
+            }
+        },
+        write(settings) {
+            try {
+                window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+                elements.saveIndicator.textContent = "Settings saved in this browser";
+                return true;
+            } catch (error) {
+                elements.saveIndicator.textContent = "Browser storage is unavailable; settings may not persist";
+                return false;
+            }
+        }
+    };
+
+    function normalizeSettings(value) {
+        const settings = value && typeof value === "object" ? value : {};
+        const concurrency = Number.parseInt(settings.concurrency, 10);
+        const maxImageSize = Number.parseInt(settings.maxImageSize, 10);
+        const maxTokens = Number.parseInt(settings.maxTokens, 10);
+        const model = typeof settings.model === "string" ? settings.model : DEFAULTS.model;
+        const verifiedThinkingModel = typeof settings.verifiedThinkingModel === "string" ? settings.verifiedThinkingModel : "";
+        return {
+            serverUrl: typeof settings.serverUrl === "string" && settings.serverUrl.trim() ? settings.serverUrl.trim() : DEFAULTS.serverUrl,
+            model,
+            systemPrompt: typeof settings.systemPrompt === "string" ? settings.systemPrompt : DEFAULTS.systemPrompt,
+            outputLanguage: typeof settings.outputLanguage === "string" && settings.outputLanguage.trim() ? settings.outputLanguage.trim() : DEFAULTS.outputLanguage,
+            concurrency: Number.isFinite(concurrency) ? Math.min(4, Math.max(1, concurrency)) : DEFAULTS.concurrency,
+            maxImageSize: Number.isFinite(maxImageSize) ? Math.min(4096, Math.max(256, maxImageSize)) : DEFAULTS.maxImageSize,
+            maxTokens: Number.isFinite(maxTokens) ? Math.min(16384, Math.max(256, maxTokens)) : DEFAULTS.maxTokens,
+            thinkingMode: settings.thinkingMode === "disable" ? "disable" : "auto",
+            verifiedThinkingVariant: THINKING_VARIANTS.includes(settings.verifiedThinkingVariant) && verifiedThinkingModel === model ? settings.verifiedThinkingVariant : "",
+            verifiedThinkingModel: verifiedThinkingModel === model ? verifiedThinkingModel : "",
+            includeSubfolders: typeof settings.includeSubfolders === "boolean" ? settings.includeSubfolders : DEFAULTS.includeSubfolders,
+            soapBubblesEnabled: typeof settings.soapBubblesEnabled === "boolean" ? settings.soapBubblesEnabled : DEFAULTS.soapBubblesEnabled
+        };
+    }
+
+    function createKanizsaLoader(size = "compact") {
+        const loader = document.createElement("span");
+        loader.className = `kanizsa-loader kanizsa-loader-${size}`;
+        loader.setAttribute("aria-hidden", "true");
+        for (let index = 0; index < KANIZSA_POSITIONS.length; index += 1) {
+            const ball = document.createElement("i");
+            ball.style.setProperty("--p", KANIZSA_POSITIONS[index]);
+            ball.style.setProperty("--dl", KANIZSA_DELAYS[index]);
+            loader.append(ball);
+        }
+        return loader;
+    }
+
+    function setStatusContent(element, message, kind, baseClass, loaderSize = "compact") {
+        element.replaceChildren();
+        element.className = `${baseClass}${kind ? ` ${kind}` : ""}`;
+        if (kind === "pending") {
+            element.setAttribute("aria-busy", "true");
+            const accessibleLabel = document.createElement("span");
+            accessibleLabel.className = "visually-hidden";
+            accessibleLabel.textContent = message;
+            element.append(createKanizsaLoader(loaderSize), accessibleLabel);
+        } else {
+            element.removeAttribute("aria-busy");
+            element.textContent = message;
+        }
+    }
+
+    function setButtonBusy(button, busy, label) {
+        if (busy) {
+            if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent.trim();
+            button.replaceChildren(createKanizsaLoader("button"));
+            button.setAttribute("aria-label", label);
+            button.setAttribute("aria-busy", "true");
+            return;
+        }
+        button.textContent = button.dataset.idleLabel || button.textContent;
+        button.removeAttribute("aria-label");
+        button.removeAttribute("aria-busy");
+    }
+
+    elements.activeActivityLoader.replaceChildren(createKanizsaLoader("compact"));
+
+    function setNotice(element, message, kind) {
+        setStatusContent(element, message, kind, "notice", "compact");
+        element.hidden = !message;
+    }
+
+    function renderModels(models, metadata, preferredModel) {
+        const sorted = [...models].sort((a, b) => compareModels(a, b, metadata));
+        const options = [new Option(sorted.length ? "Choose a model" : "No models returned by server", "")];
+
+        for (const model of sorted) {
+            const info = metadata.get(model.id) || {};
+            const labels = [];
+            if (info.type === "vlm") labels.push("vision");
+            else if (info.type) labels.push(info.type);
+            if (info.state) labels.push(info.state);
+            options.push(new Option(labels.length ? `${model.id} · ${labels.join(", ")}` : model.id, model.id));
+        }
+
+        if (preferredModel && !sorted.some((model) => model.id === preferredModel)) {
+            options.push(new Option(`${preferredModel} · saved, not returned by server`, preferredModel));
+        }
+
+        elements.modelSelect.replaceChildren(...options);
+        elements.modelSelect.value = preferredModel || "";
+        if (preferredModel && elements.modelSelect.value !== preferredModel) {
+            elements.modelSelect.value = "";
+        }
+    }
+
+    function describeConnectionFailure(error, baseUrl) {
+        const detail = error instanceof Error ? error.message : String(error);
+        if (/HTTP \d+/.test(detail)) {
+            return `${detail} Check that LM Studio's server is running at ${baseUrl}.`;
+        }
+        return `Could not reach ${baseUrl}. This may be a network or browser CORS block. In LM Studio, enable “Enable CORS” in the server settings, confirm the server is running, and retry. Details: ${detail}`;
+    }
+
+    function syncConnectionSettingsPanel(initial = false) {
+        // The saved model counts before the server has listed any, so a configured page starts collapsed.
+        const missing = !elements.serverUrl.value.trim() || !(elements.modelSelect.value || app.settings.model);
+        elements.connectionSettingsSummary.textContent = missing ? "Needs setup" : "Configured";
+        if (missing) elements.connectionSettings.open = true;
+        else if (initial) elements.connectionSettings.open = false;
+    }
+
+
+    const lmStudioClient = createLmStudioClient({
+        normalizeRelativePath,
+        createJpegDataUrl,
+        parseAnalysisContent,
+        analysisSchema: ANALYSIS_SCHEMA,
+        thinkingVariants: THINKING_VARIANTS,
+        defaultMaxTokens: DEFAULTS.maxTokens
+    });
+
+    function normalizeRelativePath(path) {
+        return String(path).replace(/\\/g, "/").split("/").filter((part) => part && part !== ".").join("/");
+    }
+
+
+    function cleanText(value, maxLength) {
+        return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, maxLength) : "";
+    }
+
+    function plainColorName(value) {
+        const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
+        if (!match) return value;
+        const digits = match[1].length === 3 ? [...match[1]].map((digit) => `${digit}${digit}`).join("") : match[1];
+        const rgb = [0, 2, 4].map((offset) => Number.parseInt(digits.slice(offset, offset + 2), 16));
+        return COLOR_SWATCHES.reduce((closest, swatch) => {
+            const distance = (swatch[1] - rgb[0]) ** 2 + (swatch[2] - rgb[1]) ** 2 + (swatch[3] - rgb[2]) ** 2;
+            return distance < closest.distance ? { name: swatch[0], distance } : closest;
+        }, { name: "gray", distance: Infinity }).name;
+    }
+
+    const QUALITY_FLAG_LABELS = Object.freeze({
+        unreadable: "Unreadable",
+        tiny: "Tiny",
+        blank: "Blank",
+        solid: "Solid colour",
+        duplicate: "Duplicate"
+    });
+
+    function qualityFlagsForItem(item) {
+        return item && item.quality && Array.isArray(item.quality.flags)
+            ? item.quality.flags.filter((flag) => typeof flag === "string")
+            : [];
+    }
+
+    function matchesQualityFilter(item, filter) {
+        if (filter === "all") return true;
+        if (!item.quality) return filter === "unchecked";
+        const flagged = qualityFlagsForItem(item).length > 0;
+        return filter === "checked" || filter === (flagged ? "flagged" : "passed");
+    }
+
+    // An AI score only counts for the file it was given for.
+    function validAiReview(item) {
+        const ai = item && item.quality && item.quality.ai;
+        return ai && ai.fileSize === item.fileSize && ai.lastModified === item.lastModified ? ai : null;
+    }
+
+    function matchesNormalFilter(item, filter) {
+        if (filter === "all") return true;
+        return item.supported && Boolean(validNormalMapForItem(item)) === (filter === "with");
+    }
+
+    function qualitySummary(item) {
+        const quality = item.quality;
+        if (!quality) return "Quality check: not checked yet.";
+        const flags = qualityFlagsForItem(item).map((flag) => QUALITY_FLAG_LABELS[flag] || flag);
+        const parts = [flags.length ? `flagged: ${flags.join(", ")}` : "passed"];
+        if (quality.width && quality.height) parts.push(`${quality.width} × ${quality.height} px`);
+        if (quality.duplicateOf) parts.push(`near-duplicate of ${quality.duplicateOf}`);
+        else if (quality.duplicateGroup) parts.push("kept copy of a duplicate group");
+        const ai = validAiReview(item);
+        if (ai) parts.push(`AI score ${ai.score}/5: ${ai.reason}`);
+        return `Quality check ${parts.join(" · ")}`;
+    }
+
+    function isWeakOrDuplicate(item) {
+        const score = item && item.record && item.record.usefulnessScore;
+        return qualityFlagsForItem(item).length > 0 || (Number.isInteger(score) && score <= 2);
+    }
+
+
+    function setFolderStatus(message, kind) {
+        setStatusContent(elements.folderStatus, message, kind, "folder-status", "compact");
+    }
+
+    async function fileToBase64(file) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+        }
+        return btoa(binary);
+    }
+
+    async function generateStandardNormalMap(item, request) {
+        const sourceFile = await item.fileHandle.getFile();
+        if (sourceFile.size !== item.fileSize || sourceFile.lastModified !== item.lastModified) {
+            throw new Error("The source changed after the folder scan. Rescan the folder before generating its normal map.");
+        }
+        const generated = await generateNormalMap({
+            filename: item.fileName,
+            imageBase64: await fileToBase64(sourceFile),
+            parameters: request.parameters || DEFAULT_PARAMETERS,
+            runId: request.runId,
+            jobId: request.jobId,
+            roundNumber: 1,
+            signal: request.signal
+        });
+        directoryCatalog.setNormalMap(item, {
+            runId: generated.runId || request.runId,
+            normalUrl: generated.normalUrl,
+            generatedAt: generated.createdAt || new Date().toISOString(),
+            parameters: generated.parameters,
+            fileSize: sourceFile.size,
+            lastModified: sourceFile.lastModified
+        });
+        directoryCatalog.scheduleSave(500);
+        galleryView.updateItem(item);
+        return generated;
+    }
+
+    function setQualityScanStatus(message, kind = "") {
+        elements.qualityScanStatus.textContent = message;
+        elements.qualityScanStatus.className = `quality-scan-status${kind ? ` ${kind}` : ""}`;
+    }
+
+    function setNormalTuningStatus(message, kind = "") {
+        elements.normalTuningStatus.textContent = message;
+        elements.normalTuningStatus.className = kind;
+    }
+
+    function setNormalPresetStatus(message, kind = "") {
+        elements.normalPresetStatus.textContent = message;
+        elements.normalPresetStatus.className = kind;
+    }
+
+    function setNormalExportStatus(message, kind = "") {
+        elements.normalExportStatus.textContent = message;
+        elements.normalExportStatus.className = `normal-export-status${kind ? ` ${kind}` : ""}`;
+    }
+
+    function setRejectionStatus(message, kind = "") {
+        elements.rejectionStatus.textContent = message;
+        elements.rejectionStatus.className = `rejection-status${kind ? ` ${kind}` : ""}`;
+        elements.rejectionStatus.hidden = !message;
+    }
+
+    function setProbeStatus(message, kind = "") {
+        setStatusContent(elements.probeStatus, message, kind, "probe-status", "compact");
+    }
+
+    const { directoryCatalog, directoryHandleStore } = createDirectoryServices({
+        normalizeRelativePath,
+        cleanText,
+        plainColorName,
+        mapTypes: MAP_TYPES,
+        tileableValues: TILEABLE_VALUES,
+        setFolderStatus
+    });
+
+    const galleryView = {
+        observer: null,
+        objectUrls: new Set(),
+        selectedPath: "",
+        selectedPaths: new Set(),
+        lastAnchorPath: "",
+        visibleItems: [],
+        renderTimer: null,
+
+        scheduleRender() {
+            window.clearTimeout(this.renderTimer);
+            this.renderTimer = window.setTimeout(() => this.render(directoryCatalog.items), 100);
+        },
+
+        recordChanged() {
+            this.refreshCategoryOptions(directoryCatalog.items);
+            if (elements.gallerySearch.value.trim() || elements.statusFilter.value !== "all" || elements.categoryFilter.value !== "all" || ["status", "usefulness-asc"].includes(elements.sortOrder.value)) {
+                this.scheduleRender();
+            }
+        },
+
+        refreshCategoryOptions(items) {
+            const selected = elements.categoryFilter.value || "all";
+            const categories = [...new Set(items.map((item) => item.record.category).filter((category) => typeof category === "string" && category.trim()))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+            elements.categoryFilter.replaceChildren(new Option("All categories", "all"), ...categories.map((category) => new Option(category, category)));
+            elements.categoryFilter.value = categories.includes(selected) ? selected : "all";
+        },
+
+        filteredItems(items) {
+            const query = elements.gallerySearch.value.trim().toLocaleLowerCase();
+            const status = elements.statusFilter.value || "all";
+            const category = elements.categoryFilter.value || "all";
+            const filtered = items.filter((item) => {
+                const record = item.record;
+                if (status === "weak" ? !isWeakOrDuplicate(item) : status === "edited" ? !record.edited : status !== "all" && item.status !== status) return false;
+                if (category !== "all" && record.category !== category) return false;
+                if (!matchesQualityFilter(item, elements.qualityFilter.value || "all")) return false;
+                if (!matchesNormalFilter(item, elements.normalFilter.value || "all")) return false;
+                if (!query) return true;
+                const searchable = [item.path, item.fileName, record.description, (Array.isArray(record.tags) ? record.tags : []).join(" "), record.category, record.material].join(" ").toLocaleLowerCase();
+                return searchable.includes(query);
+            });
+            const sortOrder = elements.sortOrder.value || "name-asc";
+            return filtered.sort((a, b) => {
+                if (sortOrder === "name-desc") return b.fileName.localeCompare(a.fileName, undefined, { sensitivity: "base" });
+                if (sortOrder === "usefulness-asc") {
+                    const scoreA = Number.isInteger(a.record.usefulnessScore) && a.record.usefulnessScore >= 1 && a.record.usefulnessScore <= 5 ? a.record.usefulnessScore : Infinity;
+                    const scoreB = Number.isInteger(b.record.usefulnessScore) && b.record.usefulnessScore >= 1 && b.record.usefulnessScore <= 5 ? b.record.usefulnessScore : Infinity;
+                    if (scoreA !== scoreB) return scoreA - scoreB;
+                }
+                if (sortOrder === "status") {
+                    const order = ["running", "pending", "review", "error", "done", "unsupported"];
+                    const stateDifference = order.indexOf(a.status) - order.indexOf(b.status);
+                    if (stateDifference) return stateDifference;
+                }
+                return a.fileName.localeCompare(b.fileName, undefined, { sensitivity: "base" });
+            });
+        },
+
+        render(items) {
+            const inventoryPaths = new Set(items.map((item) => item.path));
+            const availablePaths = new Set(items.filter((item) => item.supported).map((item) => item.path));
+            for (const path of this.selectedPaths) {
+                if (!availablePaths.has(path)) this.selectedPaths.delete(path);
+            }
+            if (!this.selectedPaths.has(this.selectedPath)) this.selectedPath = [...this.selectedPaths].at(-1) || "";
+            if (!availablePaths.has(this.lastAnchorPath)) this.lastAnchorPath = "";
+            if (detailPanel.currentPath && !inventoryPaths.has(detailPanel.currentPath)) detailPanel.close();
+            this.refreshCategoryOptions(items);
+            const visible = this.filteredItems(items);
+            this.visibleItems = visible;
+            if (this.observer) this.observer.disconnect();
+            this.observer = null;
+            for (const url of this.objectUrls) URL.revokeObjectURL(url);
+            this.objectUrls.clear();
+            elements.galleryGrid.replaceChildren();
+            elements.galleryEmpty.querySelector("p").textContent = "Select a folder to see its image inventory.";
+            elements.galleryEmpty.querySelector(".field-hint").textContent = "Supported images are previewed locally; known unsupported texture formats are shown as skipped.";
+            elements.galleryEmpty.hidden = visible.length > 0;
+            const supportedCount = items.filter((item) => item.supported).length;
+            const skippedCount = items.length - supportedCount;
+            elements.itemCount.textContent = `${visible.length} shown · ${items.length} total · ${supportedCount} supported · ${skippedCount} skipped`;
+
+            if (!items.length) {
+                elements.galleryEmpty.querySelector("p").textContent = "No supported or known unsupported image files were found.";
+                elements.galleryEmpty.querySelector(".field-hint").textContent = "Archives and unrelated file formats are ignored.";
+            } else if (!visible.length) {
+                elements.galleryEmpty.querySelector("p").textContent = "No images match these search and filter settings.";
+                elements.galleryEmpty.querySelector(".field-hint").textContent = "Clear the search or choose a broader filter to see more files.";
+            } else if (!visible.some((item) => item.supported)) {
+                elements.galleryEmpty.querySelector("p").textContent = "No browser-supported images were found.";
+                elements.galleryEmpty.querySelector(".field-hint").textContent = "Known unsupported texture formats are listed as skipped; archives are not unpacked.";
+            }
+
+            if (typeof IntersectionObserver === "function") {
+                this.observer = new IntersectionObserver((entries) => {
+                    for (const entry of entries) {
+                        if (entry.isIntersecting) {
+                            this.observer.unobserve(entry.target);
+                            this.loadThumbnail(entry.target);
+                        }
+                    }
+                }, { rootMargin: "180px" });
+            }
+
+            for (const item of visible) {
+                const tile = this.createTile(item);
+                elements.galleryGrid.append(tile);
+                if (item.supported) {
+                    const preview = tile.querySelector(".tile-preview");
+                    if (this.observer) this.observer.observe(preview);
+                    else this.loadThumbnail(preview);
+                }
+            }
+            this.updateSelections();
+        },
+
+        createTile(item) {
+            const tile = document.createElement("div");
+            tile.className = `asset-tile${item.supported ? "" : " unsupported"}`;
+            if (item.status === "running") tile.classList.add("is-running");
+            tile.dataset.path = item.path;
+            tile.title = item.path;
+            tile.classList.toggle("is-selected", this.selectedPaths.has(item.path));
+
+            const detailAction = document.createElement("button");
+            detailAction.type = "button";
+            detailAction.className = "asset-tile-detail";
+            detailAction.dataset.path = item.path;
+            detailAction.disabled = !item.supported;
+            detailAction.setAttribute("aria-label", `Open details for ${item.path}`);
+
+            const preview = document.createElement("span");
+            preview.className = "tile-preview";
+            if (item.supported) {
+                const normalMap = validNormalMapForItem(item);
+                const sourcePane = document.createElement("span");
+                sourcePane.className = "tile-preview-pane tile-preview-source";
+                const image = document.createElement("img");
+                image.className = "tile-image tile-source-image";
+                image.alt = "";
+                image.hidden = true;
+                const message = document.createElement("span");
+                message.className = "thumbnail-message";
+                message.hidden = true;
+                const sourceLabel = document.createElement("span");
+                sourceLabel.className = "tile-preview-label";
+                sourceLabel.textContent = "Source";
+                sourcePane.append(image, message, sourceLabel);
+                preview.append(sourcePane);
+                if (normalMap) {
+                    preview.classList.add("has-normal-map");
+                    const normalPane = document.createElement("span");
+                    normalPane.className = "tile-preview-pane tile-preview-normal";
+                    const normalImage = document.createElement("img");
+                    normalImage.className = "tile-image tile-normal-image";
+                    normalImage.alt = `Normal map preview for ${item.fileName}`;
+                    normalImage.loading = "lazy";
+                    normalImage.decoding = "async";
+                    normalImage.addEventListener("error", () => {
+                        if (!normalImage.isConnected) return;
+                        normalImage.hidden = true;
+                        const message = document.createElement("span");
+                        message.className = "thumbnail-message preview-unavailable";
+                        message.textContent = "Normal map unavailable";
+                        normalPane.append(message);
+                    }, { once: true });
+                    const normalLabel = document.createElement("span");
+                    normalLabel.className = "tile-preview-label";
+                    normalLabel.textContent = "Normal";
+                    normalImage.src = normalMap.normalUrl;
+                    normalPane.append(normalImage, normalLabel);
+                    preview.append(normalPane);
+                }
+            } else {
+                const message = document.createElement("span");
+                message.className = "thumbnail-message unsupported-message";
+                message.textContent = "Unsupported · skipped";
+                preview.append(message);
+            }
+
+            const metadata = document.createElement("span");
+            metadata.className = "tile-metadata";
+            const filename = document.createElement("span");
+            filename.className = "tile-filename";
+            filename.textContent = item.fileName;
+            filename.title = item.path;
+            const parentPath = item.path.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : "";
+            if (parentPath) {
+                const folder = document.createElement("span");
+                folder.className = "tile-parent-path";
+                folder.textContent = parentPath;
+                folder.title = item.path;
+                metadata.append(filename, folder);
+            } else {
+                metadata.append(filename);
+            }
+            const status = document.createElement("span");
+            const effectiveStatus = effectiveTileStatus(item);
+            status.className = `tile-status status-${effectiveStatus.status}`;
+            status.textContent = effectiveStatus.label;
+            metadata.append(status);
+            const usefulnessScore = item.record.usefulnessScore;
+            if (Number.isInteger(usefulnessScore) && usefulnessScore >= 1 && usefulnessScore <= 5) {
+                const usefulness = document.createElement("span");
+                usefulness.className = `tile-usefulness${usefulnessScore <= 2 ? " weak" : ""}`;
+                usefulness.textContent = `Usefulness ${usefulnessScore}/5 · ${item.record.usefulnessReason || "Rated"}`;
+                usefulness.title = usefulness.textContent;
+                metadata.append(usefulness);
+            }
+            const quality = item.quality;
+            if (quality) {
+                const flags = qualityFlagsForItem(item);
+                const qualityBadge = document.createElement("span");
+                qualityBadge.className = `tile-quality${flags.length ? " has-quality-issues" : ""}`;
+                qualityBadge.textContent = flags.length
+                    ? flags.map((flag) => QUALITY_FLAG_LABELS[flag] || flag).join(" · ")
+                    : quality.duplicateGroup ? "Duplicate group · kept" : "Quality checked";
+                if (quality.width && quality.height) qualityBadge.title = `${quality.width} × ${quality.height}px`;
+                if (quality.duplicateOf) qualityBadge.title = `Near-duplicate of ${quality.duplicateOf}`;
+                metadata.append(qualityBadge);
+            }
+            const ai = validAiReview(item);
+            if (ai) {
+                const aiLine = document.createElement("span");
+                aiLine.className = "tile-ai";
+                aiLine.textContent = `AI ${ai.score}/5 · ${ai.reason}`;
+                aiLine.title = aiLine.textContent;
+                metadata.append(aiLine);
+            }
+            detailAction.append(preview, metadata);
+            tile.append(detailAction);
+            if (item.supported) {
+                const selectionLabel = document.createElement("label");
+                selectionLabel.className = "asset-tile-selection";
+                const checkbox = document.createElement("input");
+                checkbox.type = "checkbox";
+                checkbox.className = "asset-tile-checkbox";
+                checkbox.checked = this.selectedPaths.has(item.path);
+                checkbox.setAttribute("aria-label", `Select ${item.path} for analysis`);
+                checkbox.addEventListener("change", () => this.setItemSelected(item, checkbox.checked));
+                const hiddenLabel = document.createElement("span");
+                hiddenLabel.className = "visually-hidden";
+                hiddenLabel.textContent = `Select ${item.path} for analysis`;
+                selectionLabel.append(checkbox, hiddenLabel);
+                tile.append(selectionLabel);
+                detailAction.addEventListener("click", (event) => this.selectTile(item, event));
+            }
+            return tile;
+        },
+
+        updateSelections() {
+            for (const other of elements.galleryGrid.querySelectorAll(".asset-tile")) {
+                const checkbox = other.querySelector(".asset-tile-checkbox");
+                const selected = Boolean(checkbox && this.selectedPaths.has(other.dataset.path));
+                other.classList.toggle("is-selected", selected);
+                if (checkbox) checkbox.checked = selected;
+            }
+            const shown = this.visibleItems.filter((item) => item.supported);
+            const shownSelected = shown.filter((item) => this.selectedPaths.has(item.path)).length;
+            const hidden = this.selectedPaths.size - shownSelected;
+            elements.selectedCount.textContent = `${this.selectedPaths.size} selected${hidden ? ` · ${hidden} not shown` : ""}`;
+            elements.selectAllShown.disabled = !shown.length;
+            elements.selectAllShown.checked = shown.length > 0 && shownSelected === shown.length;
+            elements.selectAllShown.indeterminate = shownSelected > 0 && shownSelected < shown.length;
+            elements.clearSelection.disabled = !this.selectedPaths.size;
+            updateActionAvailability();
+        },
+
+        setShownSelected(selected) {
+            for (const item of this.visibleItems) {
+                if (!item.supported) continue;
+                if (selected) this.selectedPaths.add(item.path);
+                else this.selectedPaths.delete(item.path);
+            }
+            if (!this.selectedPaths.has(this.selectedPath)) this.selectedPath = [...this.selectedPaths].at(-1) || "";
+            this.updateSelections();
+        },
+
+        clearSelection() {
+            this.selectedPaths.clear();
+            this.selectedPath = "";
+            this.lastAnchorPath = "";
+            this.updateSelections();
+        },
+
+        setItemSelected(item, selected) {
+            if (!item.supported) return;
+            if (selected) this.selectedPaths.add(item.path);
+            else this.selectedPaths.delete(item.path);
+            this.selectedPath = selected ? item.path : this.selectedPaths.has(this.selectedPath) ? this.selectedPath : [...this.selectedPaths].at(-1) || "";
+            this.lastAnchorPath = item.path;
+            this.updateSelections();
+            setFolderStatus(`${this.selectedPaths.size} selected · ${item.path}`, "selected");
+        },
+
+        selectTile(item, event) {
+            if (!detailPanel.confirmNavigation(item.path)) return;
+            const hasSelectionModifier = event.shiftKey || event.ctrlKey || event.metaKey;
+            if (hasSelectionModifier) {
+                const useRange = event.shiftKey && this.lastAnchorPath;
+                if (useRange) {
+                    const anchor = this.visibleItems.findIndex((candidate) => candidate.path === this.lastAnchorPath);
+                    const target = this.visibleItems.findIndex((candidate) => candidate.path === item.path);
+                    if (!event.ctrlKey && !event.metaKey) this.selectedPaths.clear();
+                    if (anchor >= 0 && target >= 0) {
+                        for (let index = Math.min(anchor, target); index <= Math.max(anchor, target); index += 1) {
+                            if (this.visibleItems[index].supported) this.selectedPaths.add(this.visibleItems[index].path);
+                        }
+                    } else {
+                        this.selectedPaths.add(item.path);
+                    }
+                } else if (event.ctrlKey || event.metaKey) {
+                    if (this.selectedPaths.has(item.path)) this.selectedPaths.delete(item.path);
+                    else this.selectedPaths.add(item.path);
+                } else {
+                    this.selectedPaths.clear();
+                    this.selectedPaths.add(item.path);
+                }
+                this.selectedPath = this.selectedPaths.has(item.path) ? item.path : [...this.selectedPaths].at(-1) || "";
+                this.lastAnchorPath = item.path;
+                this.updateSelections();
+                setFolderStatus(`${this.selectedPaths.size} selected · ${item.path}`, "selected");
+            }
+            detailPanel.open(item, true);
+        },
+
+        focusItem(item) {
+            if (!item || !item.supported) return;
+            if (!detailPanel.confirmNavigation(item.path)) return;
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === item.path);
+            const detailAction = tile && tile.querySelector(".asset-tile-detail");
+            if (detailAction) detailAction.focus();
+            detailPanel.open(item, true);
+        },
+
+        updateItem(item) {
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === item.path);
+            if (!tile) {
+                // A new map can bring an image into the "With normal map" view.
+                if (elements.normalFilter.value === "with" && validNormalMapForItem(item)) this.scheduleRender();
+                return;
+            }
+            const normalMap = validNormalMapForItem(item);
+            const normalImage = tile.querySelector(".tile-normal-image");
+            if (Boolean(normalMap) !== Boolean(normalImage)
+                || normalImage && normalImage.getAttribute("src") !== normalMap.normalUrl) this.scheduleRender();
+            tile.classList.toggle("is-running", item.status === "running");
+            const status = tile.querySelector(".tile-status");
+            const effectiveStatus = effectiveTileStatus(item);
+            status.className = `tile-status status-${effectiveStatus.status}`;
+            status.textContent = effectiveStatus.label;
+            this.updateSelections();
+            if (detailPanel.currentPath === item.path) detailPanel.refresh(item);
+        },
+
+        async loadThumbnail(preview) {
+            const item = directoryCatalog.items.find((candidate) => candidate.path === preview.parentElement.dataset.path);
+            if (!item || !item.supported || preview.dataset.loading === "true") return;
+            preview.dataset.loading = "true";
+            const loadingMessage = preview.querySelector(".thumbnail-message");
+            loadingMessage.replaceChildren(createKanizsaLoader("thumbnail"));
+            const accessibleLabel = document.createElement("span");
+            accessibleLabel.className = "visually-hidden";
+            accessibleLabel.textContent = `Generating thumbnail preview for ${item.fileName}`;
+            loadingMessage.append(accessibleLabel);
+            loadingMessage.setAttribute("role", "status");
+            loadingMessage.setAttribute("aria-live", "polite");
+            loadingMessage.setAttribute("aria-busy", "true");
+            loadingMessage.classList.remove("preview-unavailable");
+            loadingMessage.hidden = false;
+            let bitmap;
+            try {
+                const file = await item.fileHandle.getFile();
+                bitmap = await createImageBitmap(file);
+                const scale = Math.min(1, 260 / Math.max(bitmap.width, bitmap.height));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                const context = canvas.getContext("2d");
+                if (!context) throw new Error("Canvas rendering is unavailable.");
+                context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+                if (!blob) throw new Error("The browser could not create a thumbnail.");
+                const url = URL.createObjectURL(blob);
+                this.objectUrls.add(url);
+                if (!preview.isConnected) {
+                    URL.revokeObjectURL(url);
+                    this.objectUrls.delete(url);
+                    return;
+                }
+                const image = preview.querySelector(".tile-source-image");
+                const message = preview.querySelector(".thumbnail-message");
+                image.src = url;
+                image.hidden = false;
+                message.removeAttribute("aria-busy");
+                message.hidden = true;
+            } catch (error) {
+                item.previewError = error.message;
+                directoryCatalog.markError(item);
+                const tile = preview.parentElement;
+                tile.classList.add("decode-error");
+                const status = tile.querySelector(".tile-status");
+                status.className = "tile-status status-error";
+                status.textContent = "Preview error";
+                const message = preview.querySelector(".thumbnail-message");
+                message.removeAttribute("aria-busy");
+                message.replaceChildren();
+                message.classList.add("preview-unavailable");
+                message.textContent = "Preview unavailable";
+                message.hidden = false;
+                setFolderStatus(`Could not decode ${item.path}; it remains listed and the source file was not changed.`, "warning");
+                this.recordChanged();
+            } finally {
+                if (bitmap) bitmap.close();
+                preview.dataset.loading = "false";
+            }
+        }
+    };
+
+    const detailPanel = {
+        currentPath: "",
+        previewUrl: "",
+        previewRequest: 0,
+        normalPreviewUrl: "",
+        normalPreviewRequest: 0,
+        tags: [],
+        dirty: false,
+        saving: false,
+
+        confirmNavigation(nextPath) {
+            if (this.saving) return false;
+            if (this.currentPath === nextPath || !this.dirty) return true;
+            return !window.confirm || window.confirm("Discard unsaved detail edits before opening another image?");
+        },
+
+        open(item, discardConfirmed = false) {
+            if (this.currentPath === item.path) return true;
+            if (this.saving || (!discardConfirmed && !this.confirmNavigation(item.path))) return false;
+            this.currentPath = item.path;
+            this.dirty = false;
+            setNormalTuningStatus("", "");
+            elements.detailPanel.hidden = false;
+            elements.workspaceLayout.classList.add("with-detail");
+            workspaceResizer.sync();
+            this.fill(item);
+            this.setBusy(item.status === "running");
+            this.loadPreview(item);
+            this.loadNormalPreview(item);
+            this.renderDebug();
+            updateActionAvailability();
+            return true;
+        },
+
+        fill(item) {
+            const record = item.record;
+            elements.detailFilename.textContent = item.path;
+            fillNormalParameters(item);
+            elements.detailQuality.textContent = qualitySummary(item);
+            elements.detailDescription.value = record.description || "";
+            elements.detailCategory.value = record.category || "";
+            elements.detailMaterial.value = record.material || "";
+            elements.detailUsefulnessScore.value = Number.isInteger(record.usefulnessScore) && record.usefulnessScore >= 1 && record.usefulnessScore <= 5 ? String(record.usefulnessScore) : "";
+            elements.detailUsefulnessReason.value = record.usefulnessReason || "";
+            elements.detailMapType.value = MAP_TYPES.includes(record.map_type) ? record.map_type : "unknown";
+            elements.detailTileable.value = TILEABLE_VALUES.includes(record.tileable) ? record.tileable : "unknown";
+            elements.detailColors.value = Array.isArray(record.colors) ? record.colors.join(", ") : "";
+            this.tags = Array.isArray(record.tags) ? record.tags.slice(0, 12) : [];
+            this.renderTags();
+            this.renderCandidate(item);
+            elements.editedIndicator.textContent = item.candidate
+                ? "Pending review · saved metadata remains unchanged"
+                : record.edited ? "Manually edited" : record.analyzedAt ? "Model analyzed" : "Not analyzed";
+        },
+
+        renderCandidate(item) {
+            const candidate = item.candidate;
+            elements.candidateReview.hidden = !candidate;
+            elements.candidateReviewRows.replaceChildren();
+            elements.discardCandidate.disabled = this.saving || item.status === "running";
+            if (!candidate) return;
+
+            elements.candidateReviewStatus.textContent = `Candidate from ${candidate.model || "the selected model"} · ${candidate.analyzedAt ? new Date(candidate.analyzedAt).toLocaleString() : "analysis time unavailable"} · not saved`;
+            const fields = [
+                ["description", "Description"],
+                ["category", "Category"],
+                ["material", "Material"],
+                ["usefulnessScore", "Usefulness score"],
+                ["usefulnessReason", "Usefulness reason"],
+                ["map_type", "Map type"],
+                ["tileable", "Tileable"],
+                ["colors", "Colors"],
+                ["tags", "Tags"]
+            ];
+            for (const [key, label] of fields) {
+                const oldValue = item.record[key];
+                const newValue = candidate[key];
+                const oldText = this.reviewValueText(oldValue);
+                const newText = this.reviewValueText(newValue);
+                const equal = key === "tags"
+                    ? JSON.stringify(this.normalizeReviewTags(oldValue).slice().sort()) === JSON.stringify(this.normalizeReviewTags(newValue).slice().sort())
+                    : oldText === newText;
+                const row = document.createElement("tr");
+                row.className = `review-row ${equal ? "unchanged" : "changed"}`;
+                const fieldCell = document.createElement("th");
+                fieldCell.scope = "row";
+                fieldCell.textContent = label;
+                const savedCell = document.createElement("td");
+                savedCell.textContent = oldText;
+                const candidateCell = document.createElement("td");
+                candidateCell.textContent = newText;
+                const choiceCell = document.createElement("td");
+                const choice = document.createElement("select");
+                choice.className = "review-choice";
+                choice.setAttribute("aria-label", `Choose ${label} for the draft`);
+                const choices = key === "tags"
+                    ? [["draft", "Keep current draft"], ["saved", "Saved tags"], ["new", "New tags"], ["merge", "Merge both sets"]]
+                    : [["draft", "Keep current draft"], ["saved", "Saved value"], ["new", "New value"]];
+                for (const [value, text] of choices) {
+                    const option = document.createElement("option");
+                    option.value = value;
+                    option.textContent = text;
+                    choice.append(option);
+                }
+                choice.addEventListener("change", () => this.applyCandidateChoice(item, key, choice.value));
+                choiceCell.append(choice);
+                row.append(fieldCell, savedCell, candidateCell, choiceCell);
+                elements.candidateReviewRows.append(row);
+            }
+        },
+
+        reviewValueText(value) {
+            const text = Array.isArray(value) ? value.join(", ") : String(value ?? "").trim();
+            return text || "(empty)";
+        },
+
+        normalizeReviewTags(tags) {
+            return [...new Set((Array.isArray(tags) ? tags : []).map((tag) => cleanText(tag, 50).toLocaleLowerCase()).filter(Boolean))].slice(0, 12);
+        },
+
+        applyCandidateChoice(item, field, choice) {
+            if (this.currentPath !== item.path || !item.candidate || choice === "draft") return;
+            let value;
+            if (field === "tags" && choice === "merge") {
+                value = this.normalizeReviewTags([...(item.record.tags || []), ...(item.candidate.tags || [])]);
+            } else {
+                const source = choice === "saved" ? item.record : item.candidate;
+                value = source[field];
+            }
+
+            if (field === "tags") {
+                this.tags = this.normalizeReviewTags(value);
+                this.renderTags();
+            } else if (field === "colors") {
+                elements.detailColors.value = Array.isArray(value) ? value.join(", ") : "";
+            } else {
+                const controls = {
+                    description: elements.detailDescription,
+                    category: elements.detailCategory,
+                    material: elements.detailMaterial,
+                    usefulnessScore: elements.detailUsefulnessScore,
+                    usefulnessReason: elements.detailUsefulnessReason,
+                    map_type: elements.detailMapType,
+                    tileable: elements.detailTileable
+                };
+                controls[field].value = value ?? "";
+            }
+            this.markDirty();
+        },
+
+        discardCandidate() {
+            const item = directoryCatalog.items.find((candidate) => candidate.path === this.currentPath);
+            if (!item || !item.candidate || this.saving) return;
+            if (window.confirm && !window.confirm("Discard this re-analysis candidate? Saved metadata and your current draft will be kept.")) return;
+            item.candidate = null;
+            item.status = item.record.status || (item.record.analyzedAt ? "done" : "pending");
+            this.renderCandidate(item);
+            elements.editedIndicator.textContent = item.record.edited ? "Manually edited" : item.record.analyzedAt ? "Model analyzed" : "Not analyzed";
+            galleryView.updateItem(item);
+            galleryView.recordChanged();
+        },
+
+        renderTags() {
+            elements.detailTags.replaceChildren();
+            for (const [index, tag] of this.tags.entries()) {
+                const chip = document.createElement("span");
+                chip.className = "tag-chip";
+                const label = document.createElement("span");
+                label.textContent = tag;
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "tag-remove";
+                remove.textContent = "×";
+                remove.setAttribute("aria-label", `Remove tag ${tag}`);
+                remove.disabled = elements.detailTagInput.disabled;
+                remove.addEventListener("click", () => {
+                    this.tags.splice(index, 1);
+                    this.markDirty();
+                    this.renderTags();
+                });
+                chip.append(label, remove);
+                elements.detailTags.append(chip);
+            }
+        },
+
+        addTag() {
+            const tag = cleanText(elements.detailTagInput.value, 50).toLocaleLowerCase();
+            if (!tag || this.tags.some((existing) => existing.toLocaleLowerCase() === tag) || this.tags.length >= 12) return;
+            this.tags.push(tag);
+            elements.detailTagInput.value = "";
+            this.markDirty();
+            this.renderTags();
+        },
+
+        markDirty() {
+            this.dirty = true;
+            const item = directoryCatalog.items.find((candidate) => candidate.path === this.currentPath);
+            elements.saveDetail.disabled = !this.currentPath || this.isCurrentItemBusy() || this.saving;
+            if (item && item.candidate && !this.saving && !this.isCurrentItemBusy()) elements.saveDetail.disabled = false;
+        },
+
+        isCurrentItemBusy() {
+            return analysisQueue.running && analysisQueue.activeItems.has(this.currentPath);
+        },
+
+        setBusy(busy) {
+            const item = directoryCatalog.items.find((candidate) => candidate.path === this.currentPath);
+            const locked = busy || this.saving;
+            for (const field of [elements.detailDescription, elements.detailCategory, elements.detailMaterial, elements.detailUsefulnessScore, elements.detailUsefulnessReason, elements.detailMapType, elements.detailTileable, elements.detailColors, elements.detailTagInput, elements.addDetailTag]) {
+                field.disabled = locked;
+            }
+            elements.saveDetail.disabled = locked || (!this.dirty && !(item && item.candidate));
+            elements.reanalyzeDetail.disabled = locked || analysisQueue.running;
+            elements.discardCandidate.disabled = locked || !item || !item.candidate;
+            for (const remove of elements.detailTags.querySelectorAll(".tag-remove")) remove.disabled = locked;
+            const normalLocked = locked || analysisQueue.running || normalGenerationQueue.running || app.exportingNormalMaps;
+            for (const control of Object.values(NORMAL_PARAMETER_CONTROLS)) control.disabled = normalLocked;
+            elements.renderNormalMap.disabled = normalLocked || !item;
+            elements.exportNormalMap.disabled = app.exportingNormalMaps || !validNormalMapForItem(item);
+        },
+
+        refresh(item) {
+            if (this.currentPath !== item.path) return;
+            if (!this.dirty && item.status !== "running") this.fill(item);
+            else this.renderCandidate(item);
+            this.loadNormalPreview(item);
+            this.setBusy(item.status === "running");
+            this.renderDebug();
+        },
+
+        async loadPreview(item) {
+            const request = ++this.previewRequest;
+            if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+            this.previewUrl = "";
+            elements.detailPreview.removeAttribute("src");
+            elements.detailPreview.alt = item.fileName;
+            setStatusContent(elements.detailPreviewStatus, `Generating preview for ${item.fileName}`, "pending", "detail-preview-status", "medium");
+            elements.detailPreviewStatus.hidden = false;
+            let bitmap;
+            try {
+                const file = await item.fileHandle.getFile();
+                bitmap = await createImageBitmap(file);
+                const scale = Math.min(1, 720 / Math.max(bitmap.width, bitmap.height));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                const context = canvas.getContext("2d");
+                if (!context) throw new Error("Canvas rendering is unavailable.");
+                context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.84));
+                if (!blob) throw new Error("The browser could not create a detail preview.");
+                const url = URL.createObjectURL(blob);
+                if (request !== this.previewRequest || this.currentPath !== item.path) {
+                    URL.revokeObjectURL(url);
+                    return;
+                }
+                this.previewUrl = url;
+                elements.detailPreview.src = url;
+                setStatusContent(elements.detailPreviewStatus, "", "", "detail-preview-status");
+                elements.detailPreviewStatus.hidden = true;
+            } catch (error) {
+                if (request === this.previewRequest) {
+                    setStatusContent(elements.detailPreviewStatus, "", "", "detail-preview-status");
+                    elements.detailPreviewStatus.hidden = true;
+                    setFolderStatus(`Could not create a large preview for ${item.path}: ${error.message}`, "warning");
+                }
+            } finally {
+                if (bitmap) bitmap.close();
+            }
+        },
+
+        loadNormalPreview(item) {
+            const normalMap = validNormalMapForItem(item);
+            if (!normalMap) {
+                this.normalPreviewRequest += 1;
+                this.normalPreviewUrl = "";
+                elements.detailNormalPreview.removeAttribute("src");
+                elements.detailNormalPreviewFrame.hidden = true;
+                elements.detailNormalPreviewStatus.hidden = true;
+                return;
+            }
+            elements.detailNormalPreviewFrame.hidden = false;
+            if (this.normalPreviewUrl === normalMap.normalUrl && elements.detailNormalPreview.getAttribute("src")) return;
+            const request = ++this.normalPreviewRequest;
+            this.normalPreviewUrl = normalMap.normalUrl;
+            elements.detailNormalPreview.removeAttribute("src");
+            elements.detailNormalPreview.alt = `Generated normal map for ${item.fileName}`;
+            setStatusContent(elements.detailNormalPreviewStatus, "Loading saved normal-map preview", "pending", "detail-preview-status", "medium");
+            elements.detailNormalPreviewStatus.hidden = false;
+            const url = normalMap.normalUrl;
+            elements.detailNormalPreview.onload = () => {
+                if (request !== this.normalPreviewRequest || this.normalPreviewUrl !== url) return;
+                elements.detailNormalPreviewStatus.hidden = true;
+            };
+            elements.detailNormalPreview.onerror = () => {
+                if (request !== this.normalPreviewRequest || this.normalPreviewUrl !== url) return;
+                setStatusContent(elements.detailNormalPreviewStatus, "Saved normal-map preview is unavailable.", "error", "detail-preview-status");
+                elements.detailNormalPreviewStatus.hidden = false;
+            };
+            elements.detailNormalPreview.src = url;
+        },
+
+        async save() {
+            if (!this.currentPath || this.isCurrentItemBusy() || this.saving) return;
+            const item = directoryCatalog.items.find((candidate) => candidate.path === this.currentPath);
+            if (!item || (!this.dirty && !item.candidate)) return;
+            const previousStatus = item.status;
+            const record = { ...item.record };
+            record.description = cleanText(elements.detailDescription.value, 500);
+            record.category = cleanText(elements.detailCategory.value, 80);
+            record.material = cleanText(elements.detailMaterial.value, 120);
+            const usefulnessScore = Number(elements.detailUsefulnessScore.value);
+            record.usefulnessScore = Number.isInteger(usefulnessScore) && usefulnessScore >= 1 && usefulnessScore <= 5 ? usefulnessScore : null;
+            record.usefulnessReason = cleanText(elements.detailUsefulnessReason.value, 160);
+            record.map_type = MAP_TYPES.includes(elements.detailMapType.value) ? elements.detailMapType.value : "unknown";
+            record.tileable = TILEABLE_VALUES.includes(elements.detailTileable.value) ? elements.detailTileable.value : "unknown";
+            record.tags = [...new Set(this.tags.map((tag) => cleanText(tag, 50).toLocaleLowerCase()).filter(Boolean))].slice(0, 12);
+            const colorEntries = elements.detailColors.value.split(",").map((color) => plainColorName(cleanText(color, 40))).filter(Boolean);
+            record.colors = [];
+            const colorKeys = new Set();
+            for (const color of colorEntries) {
+                const key = color.toLocaleLowerCase();
+                if (!colorKeys.has(key) && record.colors.length < 8) {
+                    colorKeys.add(key);
+                    record.colors.push(color);
+                }
+            }
+            record.edited = true;
+            if (item.candidate) {
+                record.model = item.candidate.model;
+                record.analyzedAt = item.candidate.analyzedAt;
+                record.status = "done";
+                record.fileSize = item.fileSize;
+                record.lastModified = item.lastModified;
+            }
+            directoryCatalog.entries[item.path] = record;
+            this.saving = true;
+            this.setBusy(false);
+            try {
+                await directoryCatalog.saveNow();
+                item.record = record;
+                item.candidate = null;
+                item.status = record.status || "done";
+                this.dirty = false;
+                this.saving = false;
+                this.fill(item);
+                this.setBusy(false);
+                galleryView.updateItem(item);
+                setFolderStatus(`Saved manual edits for ${item.path}.`, "success");
+            } catch (error) {
+                directoryCatalog.entries[item.path] = item.record;
+                item.status = previousStatus;
+                this.saving = false;
+                this.dirty = true;
+                this.renderCandidate(item);
+                this.setBusy(false);
+                galleryView.updateItem(item);
+                setFolderStatus(`Could not save edits for ${item.path}: ${error.message}`, "error");
+            }
+            galleryView.recordChanged();
+        },
+
+        close(forceDiscard = false) {
+            if (this.saving) return false;
+            if (this.dirty && !forceDiscard && window.confirm && !window.confirm("Discard unsaved detail edits?")) return false;
+            if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+            this.previewUrl = "";
+            this.previewRequest += 1;
+            this.normalPreviewRequest += 1;
+            this.normalPreviewUrl = "";
+            const previousPath = this.currentPath;
+            this.currentPath = "";
+            this.dirty = false;
+            elements.detailPreview.removeAttribute("src");
+            setStatusContent(elements.detailPreviewStatus, "", "", "detail-preview-status");
+            elements.detailPreviewStatus.hidden = true;
+            elements.detailNormalPreview.removeAttribute("src");
+            elements.detailNormalPreviewFrame.hidden = true;
+            setStatusContent(elements.detailNormalPreviewStatus, "", "", "detail-preview-status");
+            elements.detailNormalPreviewStatus.hidden = true;
+            elements.detailPanel.hidden = true;
+            elements.workspaceLayout.classList.remove("with-detail");
+            workspaceResizer.sync();
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === previousPath);
+            if (tile) tile.focus();
+            updateActionAvailability();
+            return true;
+        },
+
+        renderDebug() {
+            diagnosticsStore.renderDebug(this.currentPath);
+        }
+    };
+
+    function formatLogTimestamp(timestamp) {
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime()) ? String(timestamp || "") : date.toLocaleTimeString();
+    }
+
+    function appendLogText(parent, text, className = "") {
+        const span = document.createElement("span");
+        if (className) span.className = className;
+        span.textContent = text;
+        parent.append(span);
+        return span;
+    }
+
+    function displayStreamDelta(value) {
+        const limit = 320;
+        return value.length > limit ? `${value.slice(0, limit)} … [display truncated]` : value;
+    }
+
+    const VISIBLE_LOG_EVENTS = new Set([
+        "run-start", "request", "schema_fallback", "first_token", "finish", "reasoning_fallback",
+        "parse", "saved", "candidate", "retry", "abort", "error", "probe_result", "probe_error", "run-end"
+    ]);
+
+    function isVisibleLogRecord(record) {
+        return VISIBLE_LOG_EVENTS.has(record.event) || Boolean(record.error || record.serverError);
+    }
+
+    function renderLogEntry(record, includeReasoning) {
+        const entry = document.createElement("li");
+        entry.className = `event-log-entry${record.error || record.serverError ? " log-error" : ""}`;
+        const meta = document.createElement("div");
+        meta.className = "log-meta";
+        meta.textContent = `${formatLogTimestamp(record.timestamp)} · ${record.path || "session"} · ${record.event}`;
+        entry.append(meta);
+
+        const content = document.createElement("div");
+        content.className = "log-content";
+        if (record.phase) appendLogText(content, `Phase: ${record.phase}`);
+        if (record.requestSummary) appendLogText(content, `Request: ${JSON.stringify(record.requestSummary)}`);
+        if (record.timeToFirstTokenMs !== undefined) appendLogText(content, `First token: ${record.timeToFirstTokenMs} ms`);
+        if (record.reasoningDelta && includeReasoning) appendLogText(content, `Reasoning: ${displayStreamDelta(record.reasoningDelta)}`, "log-reasoning");
+        if (record.answerDelta) appendLogText(content, `Answer: ${displayStreamDelta(record.answerDelta)}`, "log-answer");
+        if (record.usage) appendLogText(content, `Usage: ${JSON.stringify(record.usage)}`);
+        if (record.finishReason) appendLogText(content, `Finish: ${record.finishReason}`);
+        if (record.result) appendLogText(content, `Parse: ${record.result}${record.fields ? ` · ${record.fields.join(", ")}` : ""}`);
+        if (record.status !== undefined) appendLogText(content, `HTTP ${record.status}`);
+        if (record.variant || record.probeVariant) appendLogText(content, `Probe variant: ${record.variant || record.probeLabel || record.probeVariant}`);
+        if (record.parseValid !== undefined) appendLogText(content, `JSON parse: ${record.parseValid ? "valid" : "invalid"}`);
+        if (record.error) appendLogText(content, typeof record.error === "string" ? record.error : JSON.stringify(record.error), "log-error-text");
+        if (record.serverError) appendLogText(content, record.serverError, "log-error-text");
+        if (record.message) appendLogText(content, record.message);
+        if (record.previousMaxTokens || record.maxTokens) appendLogText(content, `Token budget: ${record.previousMaxTokens || "—"} → ${record.maxTokens || "—"}`);
+        if (record.attemptMaxTokens !== undefined) appendLogText(content, `Attempt max tokens: ${record.attemptMaxTokens}`);
+        if (record.attempt !== undefined && record.maxAttempts !== undefined) {
+            appendLogText(content, `Attempt: ${record.attempt}/${record.maxAttempts}${record.retryNumber ? ` · retry ${record.retryNumber}/${record.maxRetries}` : ""}`);
+        }
+        if (record.elapsedMs !== undefined) appendLogText(content, `Elapsed: ${record.elapsedMs} ms`);
+        if (record.rawResponse) appendLogText(content, `Full raw response retained (${record.rawResponse.length} characters).`);
+        if (content.childNodes.length) entry.append(content);
+        return entry;
+    }
+
+    const diagnosticsStore = {
+        records: [],
+        byteCount: 0,
+        maxEntries: 500,
+        maxBytes: 200 * 1024,
+        runStartedAt: 0,
+        currentRun: null,
+        runSummaries: [],
+
+        updateLogCount() {
+            const highlights = this.records.reduce((count, entry) => count + (isVisibleLogRecord(entry.record) ? 1 : 0), 0);
+            elements.logCount.textContent = `${highlights} highlights · ${this.records.length} raw`;
+            elements.eventLogEmpty.hidden = highlights > 0;
+        },
+
+        append(event) {
+            const record = JSON.parse(JSON.stringify(event));
+            const bytes = new TextEncoder().encode(JSON.stringify(record)).length;
+            const stored = { record, bytes, visibleNode: null };
+            this.records.push(stored);
+            this.byteCount += bytes;
+            if (isVisibleLogRecord(record)) {
+                stored.visibleNode = renderLogEntry(record, elements.showReasoning.checked);
+                elements.eventLogList.append(stored.visibleNode);
+            }
+            while (this.records.length > 1 && (this.records.length > this.maxEntries || this.byteCount > this.maxBytes)) {
+                const removed = this.records.shift();
+                this.byteCount -= removed.bytes;
+                removed.visibleNode?.remove();
+            }
+            this.updateLogCount();
+            progressBubbleView.appendRecord(record);
+            if (record.event !== "stream" && detailPanel.currentPath && detailPanel.currentPath === record.path) detailPanel.renderDebug();
+        },
+
+        beginRun(label, total) {
+            this.runStartedAt = Date.now();
+            this.currentRun = { label, total, startedAt: this.runStartedAt };
+            progressBubbleView.begin();
+            this.append({
+                timestamp: new Date().toISOString(),
+                event: "run-start",
+                message: `${label} started · ${total} item(s)`
+            });
+        },
+
+        finishRun(summary) {
+            const endedAt = Date.now();
+            const timestamp = new Date(endedAt).toISOString();
+            const elapsedMs = Math.max(0, endedAt - (this.currentRun ? this.currentRun.startedAt : this.runStartedAt));
+            progressBubbleView.finish(summary);
+            this.append({ timestamp, event: "run-end", message: summary, elapsedMs });
+            const elapsedSeconds = Math.max(1, Math.round(elapsedMs / 1000));
+            const elapsed = elapsedSeconds < 60 ? `${elapsedSeconds}s` : `${Math.floor(elapsedSeconds / 60)}m ${elapsedSeconds % 60}s`;
+            this.runSummaries.push({
+                label: this.currentRun ? this.currentRun.label : "Run",
+                summary,
+                timestamp,
+                elapsed
+            });
+            this.renderRunSummaries();
+            this.currentRun = null;
+            this.runStartedAt = 0;
+        },
+
+        renderAll() {
+            elements.eventLogList.replaceChildren();
+            for (const stored of this.records) {
+                stored.visibleNode = isVisibleLogRecord(stored.record) ? renderLogEntry(stored.record, elements.showReasoning.checked) : null;
+                if (stored.visibleNode) elements.eventLogList.append(stored.visibleNode);
+            }
+            this.updateLogCount();
+            if (detailPanel.currentPath) detailPanel.renderDebug();
+        },
+
+        renderRunSummaries() {
+            const entries = this.runSummaries.map((run) => {
+                const entry = document.createElement("li");
+                entry.className = "run-summary-entry";
+                const time = document.createElement("time");
+                time.dateTime = run.timestamp;
+                time.textContent = formatLogTimestamp(run.timestamp);
+                const title = document.createElement("span");
+                title.className = "run-summary-title";
+                title.textContent = `${run.label} · ${run.elapsed}`;
+                const detail = document.createElement("span");
+                detail.className = "run-summary-text";
+                detail.textContent = run.summary;
+                entry.append(time, title, detail);
+                return entry;
+            });
+            elements.runSummaryEntries.replaceChildren(...entries);
+            elements.runSummary.hidden = this.runSummaries.length === 0;
+        },
+
+        entriesForPath(path) {
+            return this.records.map(({ record }) => record).filter((record) => record.path === path);
+        },
+
+        renderDebug(path) {
+            elements.detailDebugEvents.replaceChildren();
+            if (!path) {
+                elements.detailDebugResponse.textContent = "No image selected.";
+                return;
+            }
+            const records = this.entriesForPath(path);
+            const recent = records.slice(-24);
+            for (const record of recent) elements.detailDebugEvents.append(renderLogEntry(record, elements.showReasoning.checked));
+            const latestResponse = records.slice().reverse().find((record) => record.rawResponse);
+            elements.detailDebugResponse.textContent = latestResponse ? latestResponse.rawResponse : "No response retained for this image.";
+        },
+
+        exportText() {
+            return this.records.map(({ record }) => {
+                const lines = [`[${record.timestamp}] ${record.path || "session"} | ${record.event}`];
+                if (record.requestSummary) lines.push(`Request summary: ${JSON.stringify(record.requestSummary)}`);
+                if (record.phase) lines.push(`Phase: ${record.phase}`);
+                if (record.reasoningDelta) lines.push(`Reasoning: ${record.reasoningDelta}`);
+                if (record.answerDelta) lines.push(`Answer: ${record.answerDelta}`);
+                if (record.usage) lines.push(`Usage: ${JSON.stringify(record.usage)}`);
+                if (record.finishReason) lines.push(`Finish reason: ${record.finishReason}`);
+                if (record.result) lines.push(`Parse result: ${record.result}${record.fields ? ` (${record.fields.join(", ")})` : ""}`);
+                if (record.status !== undefined) lines.push(`HTTP status: ${record.status}`);
+                if (record.timeToFirstTokenMs !== undefined) lines.push(`Time to first token: ${record.timeToFirstTokenMs} ms`);
+                if (record.elapsedMs !== undefined) lines.push(`Elapsed: ${record.elapsedMs} ms`);
+                if (record.variant || record.probeVariant) lines.push(`Probe variant: ${record.variant || record.probeLabel || record.probeVariant}`);
+                if (record.parseValid !== undefined) lines.push(`JSON parse: ${record.parseValid ? "valid" : "invalid"}`);
+                if (record.error) lines.push(`Error: ${typeof record.error === "string" ? record.error : JSON.stringify(record.error)}`);
+                if (record.serverError) lines.push(`Server error: ${record.serverError}`);
+                if (record.message) lines.push(`Message: ${record.message}`);
+                if (record.rawResponse) lines.push(`Raw response:\n${record.rawResponse}`);
+                return lines.join("\n");
+            }).join("\n\n");
+        },
+
+        clear() {
+            this.records = [];
+            this.byteCount = 0;
+            elements.eventLogList.replaceChildren();
+            this.runSummaries = [];
+            this.renderRunSummaries();
+            elements.eventLogEmpty.hidden = false;
+            elements.runSummary.hidden = true;
+            elements.logCount.textContent = "0 highlights · 0 raw";
+            if (detailPanel.currentPath) detailPanel.renderDebug();
+        }
+    };
+
+    const activityIndicator = {
+        setActive(active) {
+            elements.activeActivity.hidden = !active;
+            elements.activeActivity.setAttribute("aria-busy", String(active));
+        }
+    };
+
+    const progressBubbleView = {
+        maxElements: 8,
+        maxPending: 12,
+        active: false,
+        intakeOpen: false,
+        terminalShown: false,
+        enabled: true,
+        pending: [],
+        activeCount: 0,
+        generation: 0,
+        colorIndex: 0,
+        reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)"),
+
+        setEnabled(enabled) {
+            this.enabled = Boolean(enabled);
+            if (!this.enabled) {
+                this.clear();
+                elements.completionBubbles.classList.remove("is-running", "is-stopping", "is-paused", "is-finished");
+                return;
+            }
+            elements.completionBubbles.classList.remove("is-stopping", "is-paused", "is-finished");
+            elements.completionBubbles.hidden = this.reducedMotion.matches || !elements.completionBubbles.children.length;
+            elements.completionBubbles.classList.toggle("is-running", this.active && !this.reducedMotion.matches);
+        },
+
+        clear() {
+            this.pending = [];
+            this.activeCount = 0;
+            this.generation += 1;
+            elements.completionBubbles.replaceChildren();
+            elements.completionBubbles.hidden = true;
+        },
+
+        begin() {
+            this.active = true;
+            this.intakeOpen = true;
+            this.terminalShown = false;
+            this.colorIndex = 0;
+            elements.completionBubbles.hidden = !this.enabled || this.reducedMotion.matches || !elements.completionBubbles.children.length;
+            elements.completionBubbles.classList.remove("is-paused", "is-stopping", "is-finished");
+            elements.completionBubbles.classList.toggle("is-running", this.enabled && !this.reducedMotion.matches);
+        },
+
+        appendRecord(record) {
+            if (!this.enabled || this.reducedMotion.matches || !this.intakeOpen || !record || typeof record.event !== "string") return;
+            const event = record.event;
+            const sessionMessage = cleanText(record.message, 160);
+            let label = "";
+            let kind = "record";
+
+            if (event === "run-start") {
+                const count = sessionMessage.match(/\b(\d+) item\(s\)/i);
+                label = count ? `Start · ${count[1]} items` : "Start";
+            } else if (event === "run-end") {
+                return;
+            } else {
+                const labels = {
+                    saved: "Saved",
+                    candidate: "Review",
+                    retry: "Retry",
+                    abort: "Abort",
+                    error: "Error",
+                    probe_error: "Probe error"
+                };
+                if (event === "probe_result") {
+                    label = Number(record.status) >= 400
+                        ? "Probe rejected"
+                        : record.parseValid === true ? "Probe OK"
+                            : record.parseValid === false ? "Probe invalid"
+                                : record.error ? "Probe error" : "Probe result";
+                } else {
+                    label = labels[event] || "";
+                }
+            }
+
+            if (!label) return;
+            const fullPath = typeof record.path === "string" ? normalizeRelativePath(record.path) : "";
+            if (fullPath) {
+                const filename = fullPath.split("/").pop();
+                const extensionIndex = filename.lastIndexOf(".");
+                const extension = extensionIndex > 0 ? filename.slice(extensionIndex) : "";
+                const shortenedFilename = filename.length <= 20
+                    ? filename
+                    : extension.length < 9
+                        ? `${filename.slice(0, Math.max(1, 19 - extension.length))}…${extension}`
+                        : `${filename.slice(0, 19)}…`;
+                label = `${label} · ${shortenedFilename}`;
+            }
+            const accessibleLabel = fullPath
+                ? `${label.split(" · ")[0]} · ${fullPath}`
+                : sessionMessage ? `${label} · ${sessionMessage}` : label;
+            this.append(label, kind, accessibleLabel);
+        },
+
+        append(label, kind, accessibleLabel = label) {
+            if (!this.enabled || this.reducedMotion.matches || !this.intakeOpen) return;
+            const entry = { label, kind, accessibleLabel };
+            if (this.activeCount >= this.maxElements - 1) {
+                if (this.pending.length >= this.maxPending) return null;
+                this.pending.push(entry);
+                return null;
+            }
+            return this.createBubble(entry);
+        },
+
+        createBubble(entry, animated = true) {
+            const bubble = document.createElement("span");
+            bubble.className = `progress-bubble${entry.kind ? ` progress-bubble-${entry.kind}` : ""}`;
+            bubble.textContent = entry.label;
+            bubble.setAttribute("aria-label", entry.accessibleLabel || entry.label);
+            bubble.title = entry.accessibleLabel || entry.label;
+            const divider = elements.workspaceDivider.getBoundingClientRect();
+            if (elements.workspaceDivider.hidden || divider.width <= 0 || divider.height <= 0) return null;
+            const viewportWidth = Math.max(1, window.innerWidth || 1);
+            const viewportHeight = Math.max(1, window.innerHeight || 1);
+            const swayMagnitude = Math.min(12, Math.max(4, viewportWidth * 0.02));
+            const x = Math.min(viewportWidth, Math.max(0, divider.left + divider.width / 2 - 3));
+            const yMin = Math.max(0, divider.top);
+            const yMax = Math.min(viewportHeight - 64, divider.bottom - 64);
+            if (yMax < yMin) return null;
+            const y = yMin + Math.random() * (yMax - yMin);
+            bubble.style.setProperty("--bubble-x", `${x}px`);
+            bubble.style.setProperty("--bubble-y", `${y}px`);
+            bubble.style.setProperty("--bubble-sway", `${Math.round(swayMagnitude)}px`);
+            bubble.style.setProperty("--bubble-color", BUBBLE_COLORS[this.colorIndex % BUBBLE_COLORS.length]);
+            this.colorIndex += 1;
+            if (animated) {
+                const generation = this.generation;
+                let animationCompleted = false;
+                this.activeCount += 1;
+                bubble.addEventListener("animationend", (event) => {
+                    if (animationCompleted || event.target !== bubble || event.animationName !== "progress-bubble-rise") return;
+                    animationCompleted = true;
+                    if (generation !== this.generation) return;
+                    bubble.remove();
+                    this.activeCount = Math.max(0, this.activeCount - 1);
+                    this.spawnPending();
+                    if (!this.activeCount && !this.pending.length) {
+                        elements.completionBubbles.hidden = elements.completionBubbles.children.length === 0;
+                    }
+                });
+            }
+            elements.completionBubbles.append(bubble);
+            elements.completionBubbles.hidden = false;
+            return bubble;
+        },
+
+        spawnPending() {
+            while (this.enabled && !this.reducedMotion.matches && this.intakeOpen && this.activeCount < this.maxElements - 1 && this.pending.length) {
+                this.createBubble(this.pending.shift());
+            }
+        },
+
+        stop() {
+            this.active = false;
+            this.intakeOpen = false;
+            this.pending = [];
+            if (!this.enabled || this.reducedMotion.matches) return;
+            elements.completionBubbles.classList.remove("is-running");
+            elements.completionBubbles.classList.add("is-stopping");
+        },
+
+        finish(summary) {
+            this.stop();
+            if (this.terminalShown) return;
+            this.terminalShown = true;
+            if (!this.enabled || this.reducedMotion.matches) return;
+            const message = cleanText(summary, 160);
+            const stopped = message.startsWith("Stopped");
+            const analysisCount = message.match(/(?:Stopped|Done|Finished with errors) · (\d+)\/(\d+)/);
+            const probeCount = message.match(/Probe ended · (\d+)\/(\d+) variants/);
+            const count = analysisCount || probeCount;
+            const status = stopped ? "Paused" : probeCount ? "Probe done" : message.startsWith("Finished with errors") ? "Errors" : "Done";
+            const label = stopped && count
+                ? `Paused · ${Math.round(Number(count[1]) / Math.max(1, Number(count[2])) * 100)}%`
+                : count ? `${status} · ${count[1]}/${count[2]}` : status;
+            elements.completionBubbles.classList.remove("is-running", "is-stopping", "is-paused");
+            elements.completionBubbles.classList.add(stopped ? "is-paused" : "is-finished");
+            if (this.activeCount < this.maxElements) {
+                this.createBubble({ label, kind: stopped ? "state" : "done", accessibleLabel: message });
+            }
+        }
+    };
+
+    progressBubbleView.reducedMotion.addEventListener("change", (event) => {
+        if (event.matches) {
+            progressBubbleView.clear();
+            elements.completionBubbles.classList.remove("is-running", "is-stopping", "is-paused", "is-finished");
+            return;
+        }
+        elements.completionBubbles.hidden = !progressBubbleView.enabled || !elements.completionBubbles.children.length;
+        elements.completionBubbles.classList.toggle("is-running", progressBubbleView.active && progressBubbleView.enabled);
+    });
+
+    function effectiveTileStatus(item) {
+        if (item.status === "unsupported") return { status: "unsupported", label: "Skipped" };
+        if (item.status === "running") return { status: "running", label: "Running" };
+        if (item.candidate || item.status === "review") return { status: "review", label: "Pending review" };
+        if (item.record && item.record.edited) return { status: "edited", label: "Edited" };
+        if (item.status === "error") return { status: "error", label: item.previewError ? "Preview error" : "Error" };
+        if (item.status === "done") return { status: "done", label: "Done" };
+        return { status: "pending", label: "Pending" };
+    }
+
+    function validNormalMapForItem(item) {
+        const normalMap = item && item.record && item.record.normalMap;
+        if (!normalMap || typeof normalMap !== "object" || Array.isArray(normalMap)
+            || typeof normalMap.normalUrl !== "string" || !normalMap.normalUrl.trim()
+            || !Number.isFinite(normalMap.fileSize) || !Number.isFinite(normalMap.lastModified)
+            || Number(normalMap.fileSize) !== item.fileSize || Number(normalMap.lastModified) !== item.lastModified) return null;
+        return normalMap;
+    }
+
+    function setNormalParameterValues(proposed) {
+        const { parameters } = validateParameters(proposed || DEFAULT_PARAMETERS);
+        for (const [key, control] of Object.entries(NORMAL_PARAMETER_CONTROLS)) control.value = String(parameters[key]);
+    }
+
+    function fillNormalParameters(item) {
+        const saved = validNormalMapForItem(item);
+        setNormalParameterValues(saved && saved.parameters || DEFAULT_PARAMETERS);
+    }
+
+    function readNormalParameters(item, fallbackOverride) {
+        const saved = validNormalMapForItem(item);
+        const fallback = fallbackOverride || saved && saved.parameters || DEFAULT_PARAMETERS;
+        const proposed = Object.fromEntries(Object.entries(NORMAL_PARAMETER_CONTROLS).map(([key, control]) => [
+            key,
+            key === "overlap" ? control.value : control.value.trim() ? Number(control.value) : Number.NaN
+        ]));
+        const validated = validateParameters(proposed, fallback);
+        for (const [key, control] of Object.entries(NORMAL_PARAMETER_CONTROLS)) control.value = String(validated.parameters[key]);
+        return validated;
+    }
+
+    function findNormalPreset(presetId) {
+        return [STANDARD_PRESET, ...helperNormalPresets, ...customNormalPresets].find((preset) => preset.id === presetId);
+    }
+
+    function renderNormalPresetOptions() {
+        const options = [STANDARD_PRESET, ...helperNormalPresets, ...customNormalPresets]
+            .map((preset) => new Option(preset.name, preset.id));
+        elements.normalPresetSelect.replaceChildren(...options);
+        if (!findNormalPreset(selectedNormalPresetId)) selectedNormalPresetId = STANDARD_PRESET.id;
+        elements.normalPresetSelect.value = selectedNormalPresetId;
+        const own = customNormalPresets.find((preset) => preset.id === selectedNormalPresetId);
+        elements.normalPresetName.value = own ? own.name : "";
+        elements.saveNormalPreset.textContent = own ? "Update preset" : "Save custom preset";
+        elements.deleteNormalPreset.disabled = !own;
+    }
+
+    function applyNormalPreset(presetId) {
+        const preset = findNormalPreset(presetId);
+        if (!preset) return;
+        selectedNormalPresetId = preset.id;
+        renderNormalPresetOptions();
+        setNormalParameterValues(preset.parameters);
+        setNormalPresetStatus(`Loaded ${preset.name} parameters. Re-render the selected image to apply them.`, "success");
+        setNormalTuningStatus("", "");
+    }
+
+    function renderNormalGenerationProgress(progress, outcome) {
+        const percent = progress.total ? Math.round(progress.settled / progress.total * 100) : 0;
+        elements.normalGenerationProgressFill.style.width = `${percent}%`;
+        elements.normalGenerationProgressTrack.setAttribute("aria-valuenow", String(percent));
+        elements.normalGenerationProgressLabel.textContent = `${progress.settled} / ${progress.total} · ${percent}% · ${progress.errors} failed`;
+
+        let message = "Idle";
+        let kind = "";
+        if (progress.running) {
+            message = progress.state === "stopping"
+                ? `Stopping · ${progress.settled} / ${progress.total} complete`
+                : progress.activePath ? `Generating ${progress.activePath}` : `Generating · ${progress.settled} / ${progress.total} complete`;
+            kind = progress.state === "stopping" ? "warning" : "pending";
+        } else if (progress.state === "stopped") {
+            message = `Paused · ${progress.settled} / ${progress.total} complete · ${progress.pending} waiting`;
+            kind = "warning";
+        } else if (progress.state === "error") {
+            message = `Finished with errors · ${progress.settled} map(s) · ${progress.errors} failed`;
+            kind = "error";
+        } else if (progress.state === "done" && progress.total) {
+            message = `Generated ${progress.settled} normal map(s).`;
+            kind = "success";
+        }
+        elements.normalGenerationStatus.textContent = message;
+        elements.normalGenerationStatus.className = `normal-generation-status${kind ? ` ${kind}` : ""}`;
+        elements.normalGenerationErrors.replaceChildren(...progress.failures.map((failure) => {
+            const entry = document.createElement("li");
+            entry.textContent = `${failure.path}: ${failure.message}`;
+            return entry;
+        }));
+        elements.normalGenerationErrors.hidden = !progress.failures.length;
+        if (outcome && outcome.type === "success" && detailPanel.currentPath === outcome.item.path) {
+            setNormalTuningStatus(`Saved normal map for ${outcome.item.fileName}.`, "success");
+        } else if (outcome && outcome.type === "failure" && detailPanel.currentPath === outcome.item.path) {
+            const errorMessage = outcome.error && outcome.error.message || String(outcome.error);
+            setNormalTuningStatus(`Could not render this image: ${errorMessage}`, "error");
+        }
+        updateActionAvailability();
+    }
+
+    const normalGenerationQueue = createNormalMapQueue({
+        generate: generateStandardNormalMap,
+        onProgress: renderNormalGenerationProgress,
+        cancel: ({ jobId }) => fetch(new URL("/api/cancel", window.location.href), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ jobId }),
+            keepalive: true
+        })
+    });
+
+    const analysisQueue = {
+        pending: [],
+        activeControllers: new Set(),
+        activeItems: new Set(),
+        running: false,
+        stopRequested: false,
+        state: "idle",
+        total: 0,
+        settled: 0,
+        errors: 0,
+        durations: [],
+        settingsSnapshot: null,
+        activeTelemetry: new Map(),
+        activityTimer: null,
+
+        beginActivity(item) {
+            this.activeTelemetry.set(item.path, {
+                startedAt: performance.now(),
+                firstTokenMs: null,
+                phase: "",
+                reasoningTokens: 0,
+                answerTokens: 0,
+                reasoningChunks: 0,
+                answerChunks: 0,
+                approximate: true
+            });
+            this.setActivityPhase(item, "loading image");
+            if (!this.activityTimer) this.activityTimer = window.setInterval(() => this.renderActivity(), 500);
+            this.renderActivity();
+        },
+
+        setActivityPhase(item, phase) {
+            const activity = this.activeTelemetry.get(item.path);
+            if (!activity || activity.phase === phase) return;
+            activity.phase = phase;
+            diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "phase", phase });
+        },
+
+        handleClientEvent(item, event) {
+            const activity = this.activeTelemetry.get(item.path);
+            if (event.event === "request") this.setActivityPhase(item, "waiting for server / loading model");
+            if (event.event === "phase") this.setActivityPhase(item, event.phase);
+            if (activity && event.event === "first_token") activity.firstTokenMs = event.timeToFirstTokenMs;
+            if (activity && event.event === "stream") {
+                if (event.reasoningDelta) activity.reasoningChunks += 1;
+                if (event.answerDelta) activity.answerChunks += 1;
+                if (activity.approximate) {
+                    activity.reasoningTokens = activity.reasoningChunks;
+                    activity.answerTokens = activity.answerChunks;
+                }
+            }
+            if (activity && event.event === "usage" && event.usage) {
+                const details = event.usage.completion_tokens_details || event.usage.completionTokensDetails || {};
+                const reasoning = details.reasoning_tokens ?? event.usage.reasoning_tokens;
+                const completion = event.usage.completion_tokens;
+                const answer = details.answer_tokens ?? (Number.isFinite(completion) && Number.isFinite(reasoning) ? completion - reasoning : null);
+                if (Number.isFinite(reasoning) && Number.isFinite(answer)) {
+                    activity.reasoningTokens = reasoning;
+                    activity.answerTokens = Math.max(0, answer);
+                    activity.approximate = false;
+                }
+            }
+            if (activity && event.event === "finish" && event.usage) {
+                activity.reasoningTokens = event.usage.reasoningTokens;
+                activity.answerTokens = event.usage.answerTokens;
+                activity.approximate = event.usage.approximate;
+            }
+            if (event.event !== "phase") diagnosticsStore.append(event);
+            this.renderActivity();
+        },
+
+        renderActivity() {
+            const now = performance.now();
+            const lines = [...this.activeTelemetry.entries()].map(([path, activity]) => {
+                const elapsedSeconds = Math.max(0.1, (now - activity.startedAt) / 1000);
+                const totalTokens = activity.reasoningTokens + activity.answerTokens;
+                const rate = (totalTokens / elapsedSeconds).toFixed(1);
+                const elapsed = Math.floor(elapsedSeconds);
+                const firstToken = activity.firstTokenMs === null ? "" : ` · first token ${activity.firstTokenMs} ms`;
+                const approximate = activity.approximate ? "~" : "";
+                return `${path} · ${activity.phase} · ${approximate}${activity.reasoningTokens} reasoning / ${approximate}${activity.answerTokens} answer · ${rate} tok/s · ${elapsed} s${firstToken}`;
+            });
+            elements.activeActivityText.textContent = lines.length ? lines.join("\n") : "Waiting for image activity";
+        },
+
+        endActivity(item) {
+            this.activeTelemetry.delete(item.path);
+            if (!this.activeTelemetry.size && this.activityTimer) {
+                window.clearInterval(this.activityTimer);
+                this.activityTimer = null;
+            }
+            this.renderActivity();
+        },
+
+        updateUi() {
+            activityIndicator.setActive(this.running || app.probing);
+            if (this.state === "running") {
+                elements.jobStatus.textContent = `${this.settled} / ${this.total} complete · ${this.activeItems.size} running · ${this.pending.length} waiting`;
+            } else if (this.state === "stopping") {
+                elements.jobStatus.textContent = `Stopping · ${this.settled} / ${this.total} complete`;
+            } else if (this.state === "stopped") {
+                elements.jobStatus.textContent = `Stopped · ${this.settled} / ${this.total} complete · ${this.pending.length} waiting`;
+            } else if (this.state === "done" || this.state === "error") {
+                elements.jobStatus.textContent = `Done · ${this.total} image(s) · ${this.errors} error(s)`;
+            } else {
+                elements.jobStatus.textContent = "Idle";
+            }
+            elements.jobToggle.textContent = this.running ? this.stopRequested ? "Stopping…" : "Stop" : "Start / Resume";
+            elements.jobToggle.disabled = this.state === "stopping" || (!this.running && !this.pending.length);
+            updateActionAvailability();
+            this.renderProgress();
+        },
+
+        renderProgress() {
+            const percent = this.total ? Math.round((this.settled / this.total) * 100) : 0;
+            const remaining = Math.max(0, this.total - this.settled);
+            let eta = "—";
+            if (remaining && this.durations.length) {
+                const average = this.durations.reduce((sum, duration) => sum + duration, 0) / this.durations.length;
+                const concurrency = Math.min(Number((this.settingsSnapshot || app.settings).concurrency) || 1, this.total);
+                eta = this.formatDuration(average * remaining / Math.max(1, concurrency));
+            } else if (remaining && this.state === "running") {
+                eta = "calculating…";
+            }
+            elements.progressFill.style.width = `${percent}%`;
+            elements.progressTrack.setAttribute("aria-valuenow", String(percent));
+            elements.progressLabel.textContent = `${this.settled} / ${this.total} · ${percent}% · ETA ${eta}`;
+
+            if (this.state === "running") elements.jobState.textContent = "Running";
+            else if (this.state === "stopping") elements.jobState.textContent = "Stopping";
+            else if (this.state === "stopped") elements.jobState.textContent = `Stopped at ${percent}%`;
+            else if (this.state === "error") elements.jobState.textContent = `Errors: ${this.errors}`;
+            else if (this.state === "done") elements.jobState.textContent = "Done";
+            else elements.jobState.textContent = "Idle";
+        },
+
+        formatDuration(durationMs) {
+            const seconds = Math.max(1, Math.ceil(durationMs / 1000));
+            if (seconds < 60) return `~${seconds} sec`;
+            const minutes = Math.ceil(seconds / 60);
+            if (minutes < 60) return `~${minutes} min`;
+            return `~${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+        },
+
+        startNew(items) {
+            if (this.running) return;
+            if (this.pending.length && this.state === "stopped" && window.confirm && !window.confirm("Replace the stopped job and discard its remaining queue? Completed catalog entries will be kept.")) return;
+            this.pending = [...items];
+            this.total = items.length;
+            this.settled = 0;
+            this.errors = 0;
+            this.state = "idle";
+            return this.resume();
+        },
+
+        async resume() {
+            if (this.running || !this.pending.length) return;
+            this.settingsSnapshot = { ...app.settings };
+            this.running = true;
+            this.stopRequested = false;
+            this.state = "running";
+            diagnosticsStore.beginRun("Analysis", this.total);
+            this.updateUi();
+            const concurrency = Math.min(4, Math.max(1, Number(this.settingsSnapshot.concurrency) || 1), this.pending.length);
+            await Promise.all(Array.from({ length: concurrency }, () => this.worker()));
+            const wasStopped = this.stopRequested;
+            this.running = false;
+            this.stopRequested = false;
+            this.state = wasStopped && this.pending.length ? "stopped" : this.errors ? "error" : "done";
+            this.updateUi();
+            const summary = this.state === "stopped"
+                ? `Stopped · ${this.settled}/${this.total} complete · ${this.pending.length} waiting · ${this.errors} error(s)`
+                : `${this.state === "error" ? "Finished with errors" : "Done"} · ${this.settled}/${this.total} images complete · ${this.errors} error(s)`;
+            diagnosticsStore.finishRun(summary);
+        },
+
+        stop() {
+            if (!this.running || this.stopRequested) return;
+            this.stopRequested = true;
+            this.state = "stopping";
+            progressBubbleView.stop();
+            for (const controller of this.activeControllers) controller.abort();
+            this.updateUi();
+        },
+
+        async worker() {
+            while (!this.stopRequested) {
+                const item = this.pending.shift();
+                if (!item) return;
+                await this.processItem(item);
+            }
+        },
+
+        async processItem(item) {
+            const stageCandidate = hasCommittedMetadata(item);
+            this.activeItems.add(item.path);
+            item.status = "running";
+            if (!stageCandidate) item.record.status = "running";
+            this.beginActivity(item);
+            galleryView.updateItem(item);
+            this.updateUi();
+            const startedAt = performance.now();
+            let attemptMaxTokens = this.settingsSnapshot.maxTokens;
+            try {
+                for (let attempt = 0; attempt < MAX_ANALYSIS_ATTEMPTS; attempt += 1) {
+                    if (this.stopRequested) {
+                        this.requeue(item);
+                        return;
+                    }
+                    const controller = new AbortController();
+                    this.activeControllers.add(controller);
+                    try {
+                        const result = await lmStudioClient.analyze(item, this.settingsSnapshot, controller, {
+                            maxTokens: attemptMaxTokens,
+                            onEvent: (event) => this.handleClientEvent(item, event)
+                        });
+                        const analysis = {
+                            ...result,
+                            model: this.settingsSnapshot.model,
+                            analyzedAt: new Date().toISOString(),
+                            edited: false,
+                            status: "done",
+                            fileSize: item.fileSize,
+                            lastModified: item.lastModified
+                        };
+                        if (stageCandidate) {
+                            item.candidate = analysis;
+                            item.status = "review";
+                        } else {
+                            Object.assign(item.record, analysis);
+                            item.status = "done";
+                        }
+                        this.settled += 1;
+                        this.durations.push(performance.now() - startedAt);
+                        if (this.durations.length > 10) this.durations.shift();
+                        if (stageCandidate) {
+                            this.setActivityPhase(item, "pending review");
+                            diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "candidate", phase: "pending review", message: "Re-analysis candidate staged. Saved catalog metadata remains unchanged until Save changes." });
+                        } else {
+                            directoryCatalog.scheduleSave(500);
+                            this.setActivityPhase(item, "saved");
+                            diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "saved", phase: "saved", message: "First analysis added to the catalog and scheduled for save." });
+                        }
+                        galleryView.updateItem(item);
+                        galleryView.recordChanged();
+                        return;
+                    } catch (error) {
+                        if (this.stopRequested) {
+                            diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "abort", error: error.message || "Request aborted by user.", message: "Image requeued for resume." });
+                            this.setActivityPhase(item, "waiting to resume");
+                            this.requeue(item);
+                            return;
+                        }
+                        const nextTokenBudget = error.kind === "length" ? Math.min(attemptMaxTokens * 2, 16384) : attemptMaxTokens;
+                        const shouldRetry = attempt < MAX_ANALYSIS_RETRIES && (error.kind !== "length" || nextTokenBudget > attemptMaxTokens);
+                        if (shouldRetry) {
+                            const retryNumber = attempt + 1;
+                            diagnosticsStore.append({
+                                timestamp: new Date().toISOString(), path: item.path, event: "retry", error: error.message,
+                                serverError: error.serverError, status: error.status,
+                                attempt: retryNumber, maxAttempts: MAX_ANALYSIS_ATTEMPTS,
+                                retryNumber, maxRetries: MAX_ANALYSIS_RETRIES,
+                                previousMaxTokens: attemptMaxTokens, maxTokens: nextTokenBudget
+                            });
+                            if (error.kind === "length") {
+                                attemptMaxTokens = nextTokenBudget;
+                                this.setActivityPhase(item, "retrying with larger token budget");
+                                setFolderStatus(`Attempt ${retryNumber}/${MAX_ANALYSIS_ATTEMPTS} for ${item.path} ran out of tokens; retry ${retryNumber}/${MAX_ANALYSIS_RETRIES} uses ${attemptMaxTokens} max tokens.`, "warning");
+                            } else {
+                                this.setActivityPhase(item, "retrying");
+                                setFolderStatus(`Attempt ${retryNumber}/${MAX_ANALYSIS_ATTEMPTS} failed for ${item.path}; retry ${retryNumber}/${MAX_ANALYSIS_RETRIES} with ${attemptMaxTokens} max tokens.`, "warning");
+                            }
+                        } else {
+                            item.status = item.candidate ? "review" : "error";
+                            if (!stageCandidate) item.record.status = "error";
+                            this.settled += 1;
+                            this.errors += 1;
+                            this.durations.push(performance.now() - startedAt);
+                            if (this.durations.length > 10) this.durations.shift();
+                            if (!stageCandidate) directoryCatalog.scheduleSave(500);
+                            const retryNote = error.kind === "length" && nextTokenBudget <= attemptMaxTokens ? " The token budget is already at its 16384 cap, so the identical request was not repeated." : "";
+                            setFolderStatus(`Analysis failed for ${item.path} on attempt ${attempt + 1}/${MAX_ANALYSIS_ATTEMPTS}: ${error.message}${retryNote} Continuing with the next image.`, "warning");
+                            diagnosticsStore.append({
+                                timestamp: new Date().toISOString(), path: item.path, event: "error", error: error.message,
+                                serverError: error.serverError, status: error.status, finishReason: error.finishReason,
+                                usage: error.usage, rawResponse: error.rawResponse,
+                                attempt: attempt + 1, maxAttempts: MAX_ANALYSIS_ATTEMPTS, attemptMaxTokens
+                            });
+                            this.setActivityPhase(item, "error");
+                            galleryView.updateItem(item);
+                            galleryView.recordChanged();
+                            return;
+                        }
+                    } finally {
+                        this.activeControllers.delete(controller);
+                    }
+                }
+            } finally {
+                this.activeItems.delete(item.path);
+                this.endActivity(item);
+                galleryView.updateItem(item);
+                this.updateUi();
+            }
+        },
+
+        requeue(item) {
+            const stageCandidate = hasCommittedMetadata(item);
+            item.status = item.candidate ? "review" : "pending";
+            if (!stageCandidate) item.record.status = "pending";
+            this.pending.unshift(item);
+            if (!stageCandidate) directoryCatalog.scheduleSave(500);
+            galleryView.updateItem(item);
+            galleryView.recordChanged();
+        }
+    };
+
+    function hasCommittedMetadata(item) {
+        return Boolean(item && item.record && (item.record.analyzedAt || item.record.edited));
+    }
+
+    function updateActionAvailability() {
+        const normalQueueHasPending = normalGenerationQueue.pending.length > 0;
+        const canQueue = Boolean(directoryCatalog.handle) && !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
+        const canChangeFolder = !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
+        const selectedNormalMaps = selected.filter((item) => validNormalMapForItem(item));
+        const supported = directoryCatalog.items.filter((item) => item.supported);
+        elements.openFolder.disabled = !canChangeFolder || !window.isSecureContext || typeof window.showDirectoryPicker !== "function";
+        elements.restoreFolder.disabled = !canChangeFolder || !app.rememberedDirectory || elements.openFolder.disabled;
+        elements.includeSubfolders.disabled = !canChangeFolder;
+        elements.scanQuality.disabled = !canChangeFolder || !directoryCatalog.handle || !supported.length;
+        elements.moveSelectedRejected.disabled = !canChangeFolder || !selected.length;
+        elements.deleteSelected.disabled = !canChangeFolder || !selected.length;
+        elements.deleteDetail.disabled = !canChangeFolder || !detailPanel.currentPath;
+        elements.analyzeSelected.textContent = `Analyze selected${selected.length ? ` (${selected.length})` : ""}`;
+        elements.analyzeSelected.disabled = !canQueue || !selected.length;
+        elements.analyzeUnanalyzed.disabled = !canQueue || !supported.some((item) => !item.candidate && (item.status !== "done" || !item.record.analyzedAt));
+        elements.reanalyzeAll.disabled = !canQueue || !supported.length;
+        elements.generateNormalSelected.disabled = !canQueue || !selected.length;
+        elements.generateNormalAll.disabled = !canQueue || !supported.length;
+        elements.exportSelectedNormal.disabled = app.exportingNormalMaps || !selectedNormalMaps.length;
+        elements.exportCsv.disabled = !directoryCatalog.handle || !directoryCatalog.items.length;
+        const queueRunning = analysisQueue.running || normalGenerationQueue.running;
+        const queueStopping = analysisQueue.state === "stopping" || normalGenerationQueue.state === "stopping";
+        elements.jobToggle.textContent = app.aiReview ? "Stop AI review" : queueRunning ? queueStopping ? "Stopping…" : "Stop" : "Start / Resume";
+        elements.jobToggle.disabled = app.aiReview ? app.aiReview.signal.aborted : app.probing || app.scanningQuality || app.movingRejected || queueStopping || (!queueRunning && (app.exportingNormalMaps || !analysisQueue.pending.length && !normalQueueHasPending && !startTargets().length));
+        elements.probeThinking.disabled = app.probing || app.scanningQuality || app.movingRejected || analysisQueue.running || app.loadingDirectory || elements.testConnection.disabled || !directoryCatalog.handle || !app.settings.model || !supported.length;
+        const detailItem = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+        if (detailItem) detailPanel.setBusy(detailItem.status === "running");
+    }
+
+    function queueForAnalysis(items) {
+        if (app.movingRejected) {
+            setRejectionStatus("Wait for the selected-image move to finish before starting model analysis.", "warning");
+            return;
+        }
+        if (app.scanningQuality) {
+            setQualityScanStatus("Wait for the local quality scan to finish before starting model analysis.", "warning");
+            return;
+        }
+        if (!directoryCatalog.handle) {
+            setFolderStatus("Choose a texture folder before starting image analysis.", "warning");
+            return;
+        }
+        app.persist();
+        if (!app.settings.model) {
+            setNotice(elements.connectionMessage, "Choose a model from the Vision model list before starting analysis.", "warning");
+            return;
+        }
+        if (!items.length) {
+            setFolderStatus("There are no matching supported images to analyze.", "warning");
+            return;
+        }
+        analysisQueue.startNew(items);
+    }
+
+    function queueForNormalGeneration(items, parameters = DEFAULT_PARAMETERS) {
+        if (!directoryCatalog.handle || analysisQueue.running || normalGenerationQueue.running || app.exportingNormalMaps) return;
+        const supported = items.filter((item) => item.supported);
+        if (!supported.length) return;
+        return normalGenerationQueue.startNew(supported, parameters).catch((error) => {
+            elements.normalGenerationStatus.textContent = `Normal-map queue failed: ${error.message || error}`;
+            elements.normalGenerationStatus.className = "normal-generation-status error";
+        });
+    }
+
+    // What Start renders when nothing is waiting: the checked images, or every image without a map.
+    function startTargets() {
+        if (!directoryCatalog.handle) return [];
+        const supported = directoryCatalog.items.filter((item) => item.supported);
+        const selected = supported.filter((item) => galleryView.selectedPaths.has(item.path));
+        return (selected.length ? selected : supported).filter((item) => !validNormalMapForItem(item));
+    }
+
+    async function exportNormalMaps(items, button, asZip) {
+        if (app.exportingNormalMaps) return;
+        const available = items.filter((item) => validNormalMapForItem(item));
+        if (!available.length) {
+            setNormalExportStatus("No generated normal maps are available for this selection.", "warning");
+            return;
+        }
+        app.exportingNormalMaps = true;
+        button.disabled = true;
+        setButtonBusy(button, true, asZip ? "Preparing normal-map ZIP" : "Preparing normal-map PNG");
+        setNormalExportStatus(`Preparing ${available.length} normal-map export(s)…`, "pending");
+        updateActionAvailability();
+        try {
+            if (asZip) {
+                const bytes = await createNormalMapZip(available.map((item) => ({
+                    path: item.path,
+                    normalMap: validNormalMapForItem(item)
+                })));
+                downloadBytes(bytes, "normal-maps.zip", "application/zip");
+                setNormalExportStatus(`Downloaded normal-maps.zip with ${available.length} map(s).`, "success");
+            } else {
+                const item = available[0];
+                const normalMap = validNormalMapForItem(item);
+                const bytes = await fetchNormalMapPng(normalMap.normalUrl);
+                const filename = normalMapFilename(item.path);
+                downloadBytes(bytes, filename, "image/png");
+                setNormalExportStatus(`Downloaded ${filename}.`, "success");
+            }
+        } catch (error) {
+            setNormalExportStatus(`Could not export normal map(s): ${error.message || error}`, "error");
+        } finally {
+            app.exportingNormalMaps = false;
+            setButtonBusy(button, false);
+            updateActionAvailability();
+        }
+    }
+
+    function persistCustomNormalPresets(presets) {
+        customNormalPresets = saveCustomPresets(presets, window.localStorage);
+        return customNormalPresets;
+    }
+
+    function saveNormalPreset() {
+        try {
+            const selectedItem = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+            const selectedPreset = findNormalPreset(selectedNormalPresetId);
+            const own = customNormalPresets.find((preset) => preset.id === selectedNormalPresetId);
+            const { parameters, warnings } = readNormalParameters(selectedItem, selectedPreset && selectedPreset.parameters);
+            const result = upsertCustomPreset(customNormalPresets, {
+                id: own ? own.id : "",
+                name: elements.normalPresetName.value,
+                parameters,
+                reservedNames: [STANDARD_PRESET, ...helperNormalPresets].map((preset) => preset.name)
+            });
+            persistCustomNormalPresets(result.presets);
+            selectedNormalPresetId = result.preset.id;
+            renderNormalPresetOptions();
+            setNormalPresetStatus(`Saved custom preset “${result.preset.name}”.`, "success");
+            setNormalTuningStatus(warnings.length ? `Adjusted out-of-range values: ${warnings.join(" ")}` : "", warnings.length ? "warning" : "");
+        } catch (error) {
+            setNormalPresetStatus(`Could not save custom preset: ${error.message || error}`, "error");
+        }
+    }
+
+    function removeNormalPreset() {
+        const preset = customNormalPresets.find((candidate) => candidate.id === selectedNormalPresetId);
+        if (!preset) return;
+        if (window.confirm && !window.confirm(`Delete the “${preset.name}” custom preset?`)) return;
+        try {
+            persistCustomNormalPresets(deleteCustomPreset(customNormalPresets, preset.id));
+            selectedNormalPresetId = STANDARD_PRESET.id;
+            renderNormalPresetOptions();
+            setNormalParameterValues(STANDARD_PRESET.parameters);
+            setNormalPresetStatus(`Deleted custom preset “${preset.name}”.`, "success");
+        } catch (error) {
+            setNormalPresetStatus(`Could not delete custom preset: ${error.message || error}`, "error");
+        }
+    }
+
+    function exportCustomNormalPresets() {
+        try {
+            const json = serializeCustomPresets(customNormalPresets);
+            downloadBytes(new TextEncoder().encode(json), "normal-map-presets.json", "application/json");
+            setNormalPresetStatus(`Exported ${customNormalPresets.length} custom preset(s) as JSON.`, "success");
+        } catch (error) {
+            setNormalPresetStatus(`Could not export custom presets: ${error.message || error}`, "error");
+        }
+    }
+
+    async function runLocalQualityScan() {
+        if (app.scanningQuality || app.movingRejected || app.loadingDirectory || app.probing || analysisQueue.running) return;
+        const items = directoryCatalog.items.filter((item) => item.supported);
+        if (!directoryCatalog.handle || !items.length) {
+            setQualityScanStatus("Open a folder with supported images before scanning.", "warning");
+            return;
+        }
+        app.scanningQuality = true;
+        setButtonBusy(elements.scanQuality, true, "Scanning local image quality");
+        setQualityScanStatus(`Scanning 0 of ${items.length} images…`, "pending");
+        updateActionAvailability();
+        try {
+            const findings = await scanImages(items, ({ completed, total }) => {
+                if (completed === total || completed % 10 === 0) setQualityScanStatus(`Scanning ${completed} of ${total} images…`, "pending");
+            });
+            for (const item of items) {
+                const ai = validAiReview(item);
+                if (ai && findings[item.path]) findings[item.path].ai = ai;
+            }
+            directoryCatalog.setQualityResults(findings);
+            galleryView.render(directoryCatalog.items);
+            const current = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+            if (current) elements.detailQuality.textContent = qualitySummary(current);
+            const flagged = Object.values(findings).filter((finding) => Array.isArray(finding.flags) && finding.flags.length).length;
+            try {
+                await directoryCatalog.saveQualityNow();
+                setQualityScanStatus(`Scanned ${items.length} images; ${flagged} flagged. Use the Quality check filter below to see them.`, "success");
+            } catch (error) {
+                setQualityScanStatus(`Scanned ${items.length} images; ${flagged} flagged, but _quality.json could not be saved: ${error.message}`, "error");
+                return;
+            }
+            if (elements.aiQualityCheck.checked) await runAiReview(items, `Scanned ${items.length} images; ${flagged} flagged.`);
+        } catch (error) {
+            setQualityScanStatus(`Local quality scan failed: ${error.message}`, "error");
+        } finally {
+            app.scanningQuality = false;
+            setButtonBusy(elements.scanQuality, false);
+            updateActionAvailability();
+        }
+    }
+
+    async function runAiReview(items, scanSummary) {
+        app.persist();
+        const settings = { ...app.settings };
+        if (!settings.model) {
+            setQualityScanStatus(`${scanSummary} AI review skipped: choose a vision model under LM Studio first.`, "warning");
+            return;
+        }
+        // Unreadable files cannot be sent. Scores from the same model for an unchanged file are kept.
+        const flagged = items.filter((item) => item.quality && item.quality.readable && qualityFlagsForItem(item).length);
+        const todo = flagged.filter((item) => validAiReview(item)?.model !== settings.model);
+        if (!todo.length) {
+            setQualityScanStatus(`${scanSummary} AI review: nothing new to review.`, "success");
+            return;
+        }
+        const run = new AbortController();
+        app.aiReview = run;
+        updateActionAvailability();
+        diagnosticsStore.beginRun("AI quality review", todo.length);
+        const queue = [...todo];
+        let done = 0;
+        let failed = 0;
+        let failedInARow = 0;
+        let stopReason = "";
+        let saveError = "";
+        const save = async () => {
+            try {
+                await directoryCatalog.saveQualityNow();
+                saveError = "";
+            } catch (error) {
+                saveError = ` _quality.json could not be saved: ${error.message}`;
+            }
+        };
+        const worker = async () => {
+            while (!run.signal.aborted && queue.length) {
+                const item = queue.shift();
+                setQualityScanStatus(`AI review ${done + failed + 1} of ${todo.length}: ${item.path}`, "pending");
+                const controller = new AbortController();
+                const stop = () => controller.abort(run.signal.reason);
+                run.signal.addEventListener("abort", stop);
+                try {
+                    const review = await reviewImage({
+                        client: lmStudioClient, item, finding: item.quality, settings, thinkingVariants: THINKING_VARIANTS, controller,
+                        onEvent: (event) => { if (!["phase", "stream"].includes(event.event)) diagnosticsStore.append(event); }
+                    });
+                    const finding = { ...item.quality, ai: { ...review, model: settings.model, fileSize: item.fileSize, lastModified: item.lastModified } };
+                    directoryCatalog.setQualityResults({ [item.path]: finding });
+                    done += 1;
+                    failedInARow = 0;
+                    if (done % 10 === 0) await save();
+                } catch (error) {
+                    if (run.signal.aborted) break;
+                    failed += 1;
+                    failedInARow += 1;
+                    diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "error", error: error.message });
+                    // An unreachable server would fail every remaining image the same way.
+                    if (error.kind === "network" || failedInARow >= 3) {
+                        stopReason = error.message;
+                        run.abort();
+                    }
+                } finally {
+                    run.signal.removeEventListener("abort", stop);
+                }
+            }
+        };
+        try {
+            await Promise.all(Array.from({ length: Math.min(settings.concurrency, todo.length) }, worker));
+            if (done) await save();
+        } finally {
+            app.aiReview = null;
+            const outcome = stopReason ? `stopped after an error: ${stopReason}` : run.signal.aborted ? "stopped" : "finished";
+            const summary = `AI review ${outcome}: ${done} of ${todo.length} scored${failed ? `, ${failed} failed (see Analysis log)` : ""}.`;
+            diagnosticsStore.finishRun(summary);
+            galleryView.render(directoryCatalog.items);
+            const current = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+            if (current) elements.detailQuality.textContent = qualitySummary(current);
+            setQualityScanStatus(`${scanSummary} ${summary}${saveError}`, saveError || stopReason ? "error" : failed || run.signal.aborted ? "warning" : "success");
+        }
+    }
+
+    async function moveSelectedToRejected() {
+        if (app.movingRejected || app.scanningQuality || app.loadingDirectory || app.probing || analysisQueue.running) return;
+        const paths = [...galleryView.selectedPaths].filter((path) => directoryCatalog.items.some((item) => item.path === path && item.supported));
+        if (!paths.length || !directoryCatalog.handle) return;
+        const selectedItems = directoryCatalog.items.filter((item) => paths.includes(item.path));
+        if (selectedItems.some((item) => item.candidate)) {
+            setRejectionStatus("Save or discard pending re-analysis candidates before moving selected images.", "warning");
+            return;
+        }
+        if (detailPanel.dirty && paths.includes(detailPanel.currentPath)) {
+            setRejectionStatus("Save or discard the selected image’s unsaved detail edits before moving it.", "warning");
+            return;
+        }
+        if (!window.confirm) {
+            setRejectionStatus("This browser does not provide confirmation dialogs; no files were moved.", "error");
+            return;
+        }
+        if (!window.confirm(`Move ${paths.length} selected image(s) into _rejected, preserving their relative paths? No files will be permanently deleted.`)) return;
+
+        app.movingRejected = true;
+        setButtonBusy(elements.moveSelectedRejected, true, "Moving selected images to _rejected");
+        setRejectionStatus("Moving selected images and verifying destination copies…", "pending");
+        updateActionAvailability();
+        try {
+            const result = await directoryCatalog.moveToRejected(paths);
+            const moved = result.outcomes.filter((outcome) => outcome.moved);
+            const failed = result.outcomes.filter((outcome) => !outcome.moved);
+            for (const outcome of moved) galleryView.selectedPaths.delete(outcome.path);
+            galleryView.render(directoryCatalog.items);
+            const report = [`Moved ${moved.length} of ${paths.length} selected image(s) to _rejected.`];
+            for (const outcome of result.outcomes) report.push(`${outcome.moved ? "Moved" : "Not moved"} · ${outcome.path}: ${outcome.message}`);
+            for (const error of result.persistenceErrors) report.push(`Could not save ${error.store}: ${error.message}`);
+            const hasErrors = failed.length > 0 || result.persistenceErrors.length > 0;
+            setRejectionStatus(report.join("\n"), hasErrors ? "error" : "success");
+        } catch (error) {
+            setRejectionStatus(`Move operation failed: ${error.message}. Source images were not intentionally removed.`, "error");
+        } finally {
+            app.movingRejected = false;
+            setButtonBusy(elements.moveSelectedRejected, false);
+            updateActionAvailability();
+        }
+    }
+
+    function askToDelete(paths) {
+        const images = paths.filter((path) => directoryCatalog.items.some((item) => item.path === path));
+        if (!images.length) return;
+        app.pendingDeletion = images;
+        const names = images.slice(0, 5).join(", ") + (images.length > 5 ? ` and ${images.length - 5} more` : "");
+        elements.deleteMessage.textContent = `Delete ${images.length} image(s)? ${names}\n\nThis removes the file(s) from your folder for good. They do not go to the recycle bin. Their entries in catalog.json and _quality.json and the normal maps the catalog generated for them are removed too.`;
+        elements.deleteDialog.showModal();
+    }
+
+    function cancelDeletion() {
+        app.pendingDeletion = [];
+        elements.deleteDialog.close();
+    }
+
+    // Returns an error text, or "" when the helper removed the runs.
+    async function deleteNormalMaps(runIds) {
+        if (!runIds.length) return "";
+        try {
+            const response = await fetch(new URL("/api/delete-runs", window.location.href), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ runIds })
+            });
+            return response.ok ? "" : `the local helper returned HTTP ${response.status}.`;
+        } catch (error) {
+            return `the local helper is not reachable (${error.message}).`;
+        }
+    }
+
+    async function confirmDeletion() {
+        const paths = app.pendingDeletion;
+        cancelDeletion();
+        if (!paths.length || app.movingRejected || app.scanningQuality || app.loadingDirectory || analysisQueue.running || normalGenerationQueue.running) return;
+        // The move flag already locks everything else that touches the folder.
+        app.movingRejected = true;
+        updateActionAvailability();
+        setRejectionStatus("Deleting…", "pending");
+        try {
+            const result = await directoryCatalog.deleteImages(paths);
+            const gone = new Set(result.outcomes.filter((outcome) => outcome.deleted).map((outcome) => outcome.path));
+            for (const path of gone) galleryView.selectedPaths.delete(path);
+            analysisQueue.pending = analysisQueue.pending.filter((item) => !gone.has(item.path));
+            normalGenerationQueue.pending = normalGenerationQueue.pending.filter((item) => !gone.has(item.path));
+            if (gone.has(detailPanel.currentPath)) detailPanel.close(true);
+            galleryView.render(directoryCatalog.items);
+            const report = [`Deleted ${gone.size} of ${paths.length} image(s).`];
+            for (const outcome of result.outcomes.filter((entry) => !entry.deleted)) report.push(`Not deleted · ${outcome.path}: ${outcome.message}`);
+            for (const error of result.persistenceErrors) report.push(`Could not save ${error.store}: ${error.message}`);
+            const mapError = await deleteNormalMaps(result.outcomes.flatMap((outcome) => outcome.runIds || []));
+            if (mapError) report.push(`The generated normal maps could not be removed: ${mapError}`);
+            setRejectionStatus(report.join("\n"), gone.size < paths.length || result.persistenceErrors.length || mapError ? "error" : "success");
+        } catch (error) {
+            setRejectionStatus(`Delete failed: ${error.message}`, "error");
+        } finally {
+            app.movingRejected = false;
+            updateActionAvailability();
+        }
+    }
+
+    function csvField(value) {
+        const text = Array.isArray(value) ? value.join("; ") : String(value ?? "");
+        return `"${text.replace(/"/g, '""')}"`;
+    }
+
+    function exportCatalogCsv() {
+        const columns = ["relative_path", "filename", "description", "category", "tags", "material", "usefulnessScore", "usefulnessReason", "map_type", "tileable", "colors", "model", "analyzedAt", "edited", "status", "fileSize", "lastModified"];
+        const rows = [columns.map(csvField).join(",")];
+        for (const item of directoryCatalog.items) {
+            const record = item.record;
+            rows.push([
+                item.path, record.filename, record.description, record.category, record.tags, record.material,
+                record.usefulnessScore, record.usefulnessReason, record.map_type, record.tileable, record.colors, record.model, record.analyzedAt,
+                record.edited, record.status, record.fileSize, record.lastModified
+            ].map(csvField).join(","));
+        }
+        const blob = new Blob([`\uFEFF${rows.join("\r\n")}`], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        const folderName = (directoryCatalog.handle && directoryCatalog.handle.name || "texture-catalog").replace(/[<>:"/\\|?*]+/g, "-");
+        link.href = url;
+        link.download = `${folderName}-catalog.csv`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setFolderStatus(`Exported ${directoryCatalog.items.length} catalog row(s) to CSV.`, "success");
+    }
+
+    function probeTokenText(value, approximate) {
+        return Number.isFinite(value) ? `${approximate ? "~" : ""}${value}` : "—";
+    }
+
+    function renderProbeResults(results, selectedKey) {
+        elements.probeResultsBody.replaceChildren();
+        for (const result of results) {
+            const row = document.createElement("tr");
+            const choiceCell = document.createElement("td");
+            if (result.variantKey === "baseline" || (result.supported && result.parseValid)) {
+                const radio = document.createElement("input");
+                radio.type = "radio";
+                radio.name = "verified-thinking-choice";
+                radio.value = result.variantKey;
+                radio.checked = result.variantKey === selectedKey;
+                radio.setAttribute("aria-label", `Select ${result.label} as the Thinking default`);
+                radio.addEventListener("change", () => {
+                    if (!radio.checked) return;
+                    app.probeSelectedVariant = result.variantKey;
+                    elements.confirmThinkingVariant.disabled = false;
+                    elements.probeSelectionHint.textContent = result.variantKey === "baseline"
+                        ? "Auto will send no thinking-specific parameter. Confirm to keep Auto as the default."
+                        : result.selectionEligible
+                            ? `${result.label} is selected and reduced reasoning in the probe; confirm to use it for ${app.settings.model}.`
+                            : `${result.label} returned valid JSON but did not reduce reasoning; confirm only if you still want it as the default.`;
+                });
+                choiceCell.append(radio);
+            } else {
+                choiceCell.textContent = "—";
+            }
+            row.append(choiceCell);
+
+            const values = [
+                result.label,
+                result.status === null ? "—" : String(result.status),
+                probeTokenText(result.reasoningTokens, result.approximate),
+                probeTokenText(result.answerTokens, result.approximate),
+                result.finishReason || "—",
+                Number.isFinite(result.firstTokenMs) ? `${result.firstTokenMs} ms` : "—",
+                result.parseValid === null ? "—" : result.parseValid ? "Valid" : "Invalid"
+            ];
+            for (const value of values) {
+                const cell = document.createElement("td");
+                cell.textContent = value;
+                row.append(cell);
+            }
+            const statusCell = document.createElement("td");
+            statusCell.className = result.supported ? "probe-supported" : "probe-failed";
+            const statusText = result.supported
+                ? result.selectionEligible ? "Supported · lower reasoning" : result.parseValid ? "Supported · no reduction" : "Supported · JSON invalid"
+                : result.status && result.status >= 400 ? "Not supported" : "Request failed";
+            statusCell.textContent = result.error ? `${statusText}: ${result.error}` : statusText;
+            row.append(statusCell);
+            elements.probeResultsBody.append(row);
+        }
+        elements.probeResults.hidden = false;
+        elements.confirmThinkingVariant.disabled = !selectedKey;
+        const selected = results.find((result) => result.variantKey === selectedKey);
+        elements.probeSelectionHint.textContent = selected && selected.variantKey !== "baseline"
+            ? `Best valid option with reduced reasoning preselected: ${selected.label}. Confirm to change the Thinking default.`
+            : "No disable-thinking variant returned valid JSON with fewer reasoning tokens than baseline. Auto remains selected.";
+    }
+
+    const app = {
+        settings: settingsStore.read(),
+        rememberedDirectory: null,
+        scanningQuality: false,
+        aiReview: null,
+        pendingDeletion: [],
+        movingRejected: false,
+        exportingNormalMaps: false,
+        probing: false,
+        probeSelectedVariant: "",
+        probeEligibleVariants: [],
+        probeSelectableVariants: [],
+
+        persist() {
+            const nextServerUrl = elements.serverUrl.value.trim();
+            const nextModel = elements.modelSelect.value;
+            if (nextServerUrl !== this.settings.serverUrl || nextModel !== this.settings.model) {
+                this.settings.verifiedThinkingVariant = "";
+                this.settings.verifiedThinkingModel = "";
+                if (elements.thinkingMode.value === "disable") elements.thinkingMode.value = "auto";
+                elements.thinkingHint.textContent = "The server or model changed. Run the thinking probe again before disabling thinking.";
+                elements.probeResults.hidden = true;
+                setProbeStatus("");
+                elements.confirmThinkingVariant.disabled = true;
+                this.probeSelectedVariant = "";
+                this.probeEligibleVariants = [];
+                this.probeSelectableVariants = [];
+            }
+            this.settings = normalizeSettings({
+                serverUrl: elements.serverUrl.value,
+                model: elements.modelSelect.value,
+                systemPrompt: elements.systemPrompt.value,
+                outputLanguage: elements.outputLanguage.value,
+                concurrency: elements.concurrency.value,
+                maxImageSize: elements.maxImageSize.value,
+                maxTokens: elements.maxTokens.value,
+                thinkingMode: elements.thinkingMode.value,
+                verifiedThinkingVariant: this.settings.verifiedThinkingVariant,
+                verifiedThinkingModel: this.settings.verifiedThinkingModel,
+                includeSubfolders: elements.includeSubfolders.checked,
+                soapBubblesEnabled: elements.soapBubblesEnabled.checked
+            });
+            settingsStore.write(this.settings);
+        },
+
+        restoreSettings() {
+            elements.serverUrl.value = this.settings.serverUrl;
+            elements.systemPrompt.value = this.settings.systemPrompt;
+            elements.outputLanguage.value = this.settings.outputLanguage;
+            elements.concurrency.value = String(this.settings.concurrency);
+            elements.maxImageSize.value = String(this.settings.maxImageSize);
+            elements.maxTokens.value = String(this.settings.maxTokens);
+            elements.thinkingMode.value = this.settings.thinkingMode;
+            elements.thinkingHint.textContent = this.settings.verifiedThinkingVariant && this.settings.verifiedThinkingModel === this.settings.model
+                ? `Only the verified ${this.settings.verifiedThinkingVariant} variant is sent when disable thinking is selected.`
+                : this.settings.thinkingMode === "disable"
+                    ? "No variant has been verified for this model, so no thinking-specific parameter will be sent. Run the in-app probe first."
+                    : "Auto sends no thinking-specific parameter. Disabling remains inactive until a variant is verified by the in-app probe.";
+            elements.includeSubfolders.checked = this.settings.includeSubfolders;
+            elements.soapBubblesEnabled.checked = this.settings.soapBubblesEnabled;
+            progressBubbleView.setEnabled(this.settings.soapBubblesEnabled);
+            renderModels([], new Map(), this.settings.model);
+            syncConnectionSettingsPanel(true);
+        },
+
+        async probeThinkingSettings() {
+            if (this.probing || this.scanningQuality || this.movingRejected || analysisQueue.running || elements.testConnection.disabled) return;
+            this.persist();
+            const item = directoryCatalog.items.find((candidate) => candidate.supported);
+            if (!item || !this.settings.model) {
+                setProbeStatus("Open a folder with a supported image and choose a model before probing.");
+                return;
+            }
+            const settings = { ...this.settings };
+            let baseUrl;
+            try {
+                baseUrl = normalizedBaseUrl(settings.serverUrl);
+            } catch (error) {
+                setProbeStatus(`Could not run the thinking probe: ${error.message}`);
+                return;
+            }
+            const imageSize = settings.maxImageSize;
+            const target = { serverUrl: baseUrl, model: settings.model };
+            const results = [];
+            let probeFailureCount = 0;
+            this.probing = true;
+            this.probeSelectedVariant = "";
+            this.probeEligibleVariants = [];
+            this.probeSelectableVariants = [];
+            this.probeTarget = target;
+            diagnosticsStore.beginRun("Thinking probe", THINKING_PROBE_VARIANTS.length);
+            elements.probeResults.hidden = true;
+            elements.confirmThinkingVariant.disabled = true;
+            elements.probeResultsBody.replaceChildren();
+            setProbeStatus(`Preparing image preview for ${item.path}`, "pending");
+            setButtonBusy(elements.probeThinking, true, "Probing thinking settings");
+            elements.serverUrl.disabled = true;
+            elements.modelSelect.disabled = true;
+            elements.testConnection.disabled = true;
+            activityIndicator.setActive(true);
+            elements.activeActivityText.textContent = `${item.path} · Probe · preparing image`;
+            updateActionAvailability();
+
+            try {
+                const imageUrl = await createJpegDataUrl(item, imageSize);
+                const imageBase64 = imageUrl.slice(imageUrl.indexOf(",") + 1);
+                const imageSizeBytes = Math.max(0, Math.floor(imageBase64.length * 3 / 4) - (imageBase64.endsWith("==") ? 2 : imageBase64.endsWith("=") ? 1 : 0));
+                const baseRequest = {
+                    model: settings.model,
+                    messages: [
+                        {
+                            role: "system",
+                            content: `${settings.systemPrompt}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image.`
+                        },
+                        {
+                            role: "user",
+                            content: [
+                                { type: "text", text: `Describe this texture/sample image for a searchable asset catalog. File: ${item.path}` },
+                                { type: "image_url", image_url: { url: imageUrl } }
+                            ]
+                        }
+                    ],
+                    temperature: 0.2,
+                    max_tokens: 1024,
+                    stream: true,
+                    stream_options: { include_usage: true },
+                    response_format: {
+                        type: "json_schema",
+                        json_schema: { name: "texture_analysis", strict: true, schema: ANALYSIS_SCHEMA }
+                    }
+                };
+
+                for (let index = 0; index < THINKING_PROBE_VARIANTS.length; index += 1) {
+                    const variant = THINKING_PROBE_VARIANTS[index];
+                    setProbeStatus(`Probe ${index + 1} of ${THINKING_PROBE_VARIANTS.length}: ${variant.label} · ${item.path}`, "pending");
+                    elements.activeActivityText.textContent = `${item.path} · Probe · ${variant.label} · waiting for server / loading model`;
+                    const probeStartedAt = performance.now();
+                    const requestBody = JSON.parse(JSON.stringify(baseRequest));
+                    applyThinkingVariant(requestBody, variant.thinkingVariant);
+                    const controller = new AbortController();
+                    const timeout = window.setTimeout(() => {
+                        const timeoutError = new Error(`The probe request timed out after 300 seconds for model ${settings.model}.`);
+                        timeoutError.name = "TimeoutError";
+                        controller.abort(timeoutError);
+                    }, 300000);
+                    let reasoningChunks = 0;
+                    let answerChunks = 0;
+                    let firstTokenMs = null;
+                    try {
+                        const stream = await lmStudioClient.streamCompletion(baseUrl, requestBody, controller, {
+                            path: item.path,
+                            thinkingLabel: variant.key,
+                            requestSummary: {
+                                model: settings.model,
+                                image: item.path,
+                                imageSize: `${imageSizeBytes} bytes JPEG payload`,
+                                max_tokens: 1024,
+                                thinking: variant.key,
+                                probe: true,
+                                response_format: requestBody.response_format ? "json_schema" : "none",
+                                stream: true
+                            },
+                            onEvent: (event) => {
+                                diagnosticsStore.append({ ...event, probeVariant: variant.key, probeLabel: variant.label });
+                                if (event.event === "first_token") firstTokenMs = event.timeToFirstTokenMs;
+                                if (event.event === "stream") {
+                                    if (event.reasoningDelta) reasoningChunks += 1;
+                                    if (event.answerDelta) answerChunks += 1;
+                                    const total = reasoningChunks + answerChunks;
+                                    const elapsed = Math.max(0.1, (performance.now() - probeStartedAt) / 1000);
+                                    elements.activeActivityText.textContent = `${item.path} · Probe ${variant.label} · ~${reasoningChunks} reasoning / ~${answerChunks} answer · ${(total / elapsed).toFixed(1)} tok/s · ${Math.floor(elapsed)} s`;
+                                }
+                                if (event.phase) elements.activeActivityText.textContent = `${item.path} · Probe ${variant.label} · ${event.phase}`;
+                            }
+                        });
+                        let parseValid = false;
+                        let parseError = "";
+                        try {
+                            parseAnalysisContent(stream.answerContent);
+                            parseValid = true;
+                        } catch (error) {
+                            parseError = error.message;
+                        }
+                        const result = {
+                            variantKey: variant.key,
+                            label: variant.label,
+                            status: stream.httpStatus,
+                            supported: true,
+                            reasoningTokens: stream.usage.reasoningTokens,
+                            answerTokens: stream.usage.answerTokens,
+                            approximate: stream.usage.approximate,
+                            finishReason: stream.finishReason,
+                            firstTokenMs: stream.firstTokenMs,
+                            parseValid,
+                            error: parseError,
+                            rawServerError: ""
+                        };
+                        results.push(result);
+                        diagnosticsStore.append({
+                            timestamp: new Date().toISOString(), path: item.path, event: "probe_result",
+                            probeVariant: variant.key, variant: variant.label, status: result.status, usage: stream.usage,
+                            finishReason: result.finishReason, timeToFirstTokenMs: result.firstTokenMs,
+                            parseValid, result: parseValid ? "ok" : "error", error: parseError || undefined,
+                            message: parseValid ? "Probe answer parsed as valid texture JSON." : "Probe answer was not valid JSON."
+                        });
+                    } catch (error) {
+                        const result = {
+                            variantKey: variant.key,
+                            label: variant.label,
+                            status: Number.isFinite(error.status) ? error.status : null,
+                            supported: false,
+                            reasoningTokens: error.usage ? error.usage.reasoningTokens : null,
+                            answerTokens: error.usage ? error.usage.answerTokens : null,
+                            approximate: error.usage ? error.usage.approximate : false,
+                            finishReason: error.finishReason || "",
+                            firstTokenMs: Number.isFinite(error.firstTokenMs) ? error.firstTokenMs : firstTokenMs,
+                            parseValid: null,
+                            error: error.message || String(error),
+                            rawServerError: error.serverError || ""
+                        };
+                        results.push(result);
+                        diagnosticsStore.append({
+                            timestamp: new Date().toISOString(), path: item.path, event: "probe_result",
+                            probeVariant: variant.key, variant: variant.label, status: result.status,
+                            usage: error.usage, rawResponse: error.rawResponse,
+                            error: result.error, serverError: result.rawServerError || undefined,
+                            finishReason: result.finishReason || undefined,
+                            timeToFirstTokenMs: result.firstTokenMs === null ? undefined : result.firstTokenMs,
+                            message: result.status && result.status >= 400 ? "Variant rejected by the server; continuing with the next probe." : "Probe request failed; continuing with the next probe."
+                        });
+                    } finally {
+                        window.clearTimeout(timeout);
+                    }
+                }
+
+                const baseline = results.find((result) => result.variantKey === "baseline");
+                const eligible = results.filter((result) => result.variantKey !== "baseline" && result.supported && result.parseValid && baseline && Number.isFinite(result.reasoningTokens) && Number.isFinite(baseline.reasoningTokens) && result.reasoningTokens < baseline.reasoningTokens);
+                eligible.sort((left, right) => left.reasoningTokens - right.reasoningTokens || right.answerTokens - left.answerTokens);
+                for (const result of eligible) result.selectionEligible = true;
+                this.probeEligibleVariants = eligible;
+                this.probeSelectableVariants = results.filter((result) => result.variantKey !== "baseline" && result.supported && result.parseValid);
+                const best = eligible[0];
+                this.probeSelectedVariant = best ? best.variantKey : "baseline";
+                if (!best) {
+                    this.settings.verifiedThinkingVariant = "";
+                    this.settings.verifiedThinkingModel = "";
+                    elements.thinkingMode.value = "auto";
+                    this.persist();
+                    elements.thinkingHint.textContent = "No supported valid low-reasoning option was found; Auto remains selected and sends no extra parameter.";
+                }
+                renderProbeResults(results, this.probeSelectedVariant);
+                this.probeResults = results;
+                setProbeStatus(`Probe complete for ${settings.model} using ${item.path}. Review the measurements and confirm a default.`);
+            } catch (error) {
+                probeFailureCount += 1;
+                setProbeStatus(`Could not run the thinking probe: ${error.message}`);
+                diagnosticsStore.append({ timestamp: new Date().toISOString(), path: item.path, event: "probe_error", error: error.message });
+            } finally {
+                const supportedCount = results.filter((result) => result.supported).length;
+                const validCount = results.filter((result) => result.parseValid).length;
+                const unsupportedCount = results.filter((result) => !result.supported).length;
+                const parseErrorCount = results.filter((result) => result.supported && !result.parseValid).length;
+                const errorCount = unsupportedCount + parseErrorCount + probeFailureCount;
+                diagnosticsStore.finishRun(`Probe ended · ${results.length}/${THINKING_PROBE_VARIANTS.length} variants · ${supportedCount} supported · ${validCount} valid JSON · ${errorCount} error(s) (${unsupportedCount} unsupported, ${parseErrorCount} parse, ${probeFailureCount} run)`);
+                this.probing = false;
+                elements.serverUrl.disabled = false;
+                elements.modelSelect.disabled = false;
+                elements.testConnection.disabled = false;
+                setButtonBusy(elements.probeThinking, false);
+                elements.activeActivityText.textContent = "No image currently active";
+                activityIndicator.setActive(false);
+                updateActionAvailability();
+            }
+        },
+
+        confirmThinkingVariant() {
+            if (!this.probeTarget || this.probeTarget.serverUrl !== normalizedBaseUrl(elements.serverUrl.value) || this.probeTarget.model !== elements.modelSelect.value) {
+                setProbeStatus("The server or model changed; run the probe again before confirming a variant.");
+                return;
+            }
+            if (this.probeSelectedVariant === "baseline") {
+                this.settings.verifiedThinkingVariant = "";
+                this.settings.verifiedThinkingModel = "";
+                elements.thinkingMode.value = "auto";
+                this.persist();
+                elements.thinkingHint.textContent = "Auto is selected and sends no thinking-specific parameter.";
+                setProbeStatus("Auto confirmed as the Thinking default.");
+                return;
+            }
+            const result = this.probeSelectableVariants.find((candidate) => candidate.variantKey === this.probeSelectedVariant);
+            if (!result) {
+                setProbeStatus("Select only a server-supported variant with valid JSON, or keep Auto.");
+                return;
+            }
+            this.settings.verifiedThinkingVariant = result.variantKey;
+            this.settings.verifiedThinkingModel = this.settings.model;
+            elements.thinkingMode.value = "disable";
+            this.persist();
+            elements.thinkingHint.textContent = `Verified for ${this.settings.model}: ${result.label}. This exact variant is sent only when “Try to disable thinking” is selected.`;
+            setProbeStatus(`${result.label} confirmed as the Thinking default for ${this.settings.model}.`);
+        },
+
+        checkBrowserSupport() {
+            if (!window.isSecureContext || typeof window.showDirectoryPicker !== "function") {
+                const originHint = window.isSecureContext ? "This browser does not expose the folder picker." : "This page is not in a secure context.";
+                setNotice(elements.browserNotice, `${originHint} Folder access requires a recent Chromium browser (Chrome or Edge) on HTTPS or localhost.`, "warning");
+                elements.openFolder.disabled = true;
+                elements.restoreFolder.disabled = true;
+            }
+        },
+
+        async initializeRememberedFolder() {
+            try {
+                this.rememberedDirectory = await directoryHandleStore.getLastDirectory();
+                elements.restoreFolder.disabled = !this.rememberedDirectory || elements.openFolder.disabled;
+            } catch (error) {
+                elements.restoreFolder.disabled = true;
+                setFolderStatus("Last-folder restore is unavailable in this browser; you can still choose a folder directly.", "warning");
+            }
+        },
+
+        async chooseFolder() {
+            if (typeof window.showDirectoryPicker !== "function" || !window.isSecureContext) {
+                setNotice(elements.browserNotice, "Folder access requires a recent Chromium browser (Chrome or Edge) on HTTPS or localhost.", "warning");
+                return;
+            }
+            try {
+                const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+                await this.loadDirectory(handle);
+            } catch (error) {
+                if (error.name !== "AbortError") setFolderStatus(`Could not open the selected folder: ${error.message}`, "error");
+            }
+        },
+
+        async restoreLastFolder() {
+            try {
+                const handle = this.rememberedDirectory || await directoryHandleStore.getLastDirectory();
+                if (!handle) {
+                    setFolderStatus("No remembered folder is available. Choose a folder to begin.", "warning");
+                    return;
+                }
+                await this.loadDirectory(handle);
+            } catch (error) {
+                setFolderStatus(`Could not restore the last folder: ${error.message}`, "error");
+            }
+        },
+
+        async loadDirectory(handle) {
+            if (this.loadingDirectory) return false;
+            if (this.movingRejected) {
+                setFolderStatus("Wait for the selected-image move to finish before changing folders.", "warning");
+                return false;
+            }
+            if (this.scanningQuality) {
+                setQualityScanStatus(this.aiReview ? "Stop the AI review before changing folders." : "Wait for the local quality scan to finish before changing folders.", "warning");
+                return false;
+            }
+            if (analysisQueue.running) {
+                setFolderStatus("Stop the current analysis job before changing folders.", "warning");
+                return false;
+            }
+            if (detailPanel.saving) return false;
+            const candidateCount = directoryCatalog.items.filter((item) => item.candidate).length;
+            const lossDetails = [];
+            if (detailPanel.dirty) lossDetails.push("the unsaved detail draft");
+            if (candidateCount) lossDetails.push(`${candidateCount} pending review candidate${candidateCount === 1 ? "" : "s"}`);
+            if (lossDetails.length && window.confirm && !window.confirm(`Rescanning or changing folders will discard ${lossDetails.join(" and ")}. Saved catalog metadata will remain unchanged. Continue?`)) return false;
+
+            const previousHandle = directoryCatalog.handle;
+            this.loadingDirectory = true;
+            elements.openFolder.disabled = true;
+            elements.restoreFolder.disabled = true;
+            elements.includeSubfolders.disabled = true;
+            setFolderStatus(`Requesting read/write access to ${handle.name || "the selected folder"}…`, "pending");
+            try {
+                let permission = await handle.queryPermission({ mode: "readwrite" });
+                if (permission !== "granted") permission = await handle.requestPermission({ mode: "readwrite" });
+                if (permission !== "granted") throw new Error("Read/write permission was not granted.");
+
+                setFolderStatus(`Scanning ${handle.name || "folder"}${elements.includeSubfolders.checked ? " and subfolders" : ""}…`, "pending");
+                const items = await directoryCatalog.load(handle, elements.includeSubfolders.checked);
+                normalGenerationQueue.reset();
+                detailPanel.dirty = false;
+                if (previousHandle !== handle && detailPanel.currentPath) {
+                    detailPanel.close(true);
+                } else if (detailPanel.currentPath) {
+                    const current = items.find((item) => item.path === detailPanel.currentPath);
+                    if (current) {
+                        detailPanel.fill(current);
+                        detailPanel.setBusy(current.status === "running");
+                        detailPanel.loadNormalPreview(current);
+                    } else {
+                        detailPanel.close(true);
+                    }
+                }
+                this.rememberedDirectory = handle;
+                elements.folderName.textContent = handle.name || "Selected folder";
+                try {
+                    await directoryHandleStore.remember(handle);
+                } catch (error) {
+                    setFolderStatus("Folder access is active, but this browser could not remember it for next time.", "warning");
+                }
+
+                galleryView.render(items);
+                const qualityCount = items.filter((item) => item.quality).length;
+                setQualityScanStatus(qualityCount ? `Loaded local findings for ${qualityCount} image(s).` : "Local scan not run");
+                try {
+                    await directoryCatalog.saveNow();
+                    const supported = items.filter((item) => item.supported).length;
+                    const skipped = items.length - supported;
+                    setFolderStatus(`Scanned ${items.length} image file(s): ${supported} supported, ${skipped} skipped. catalog.json is saved in this folder.`, "success");
+                } catch (error) {
+                    setFolderStatus(`Scanned ${items.length} image file(s), but catalog.json could not be saved: ${error.message}. Source images were not changed.`, "error");
+                }
+                return true;
+            } catch (error) {
+                elements.folderName.textContent = directoryCatalog.handle ? directoryCatalog.handle.name : "No folder selected";
+                setFolderStatus(`Could not scan ${handle.name || "the selected folder"}: ${error.message}`, "error");
+                return false;
+            } finally {
+                this.loadingDirectory = false;
+                updateActionAvailability();
+            }
+        },
+
+        async testConnection() {
+            let baseUrl;
+            try {
+                baseUrl = normalizedBaseUrl(elements.serverUrl.value);
+            } catch (error) {
+                setNotice(elements.connectionMessage, error.message, "error");
+                return;
+            }
+
+            this.persist();
+            elements.testConnection.disabled = true;
+            setButtonBusy(elements.testConnection, true, "Checking LM Studio connection");
+            updateActionAvailability();
+            setNotice(elements.connectionMessage, `Checking ${baseUrl}…`, "pending");
+
+            try {
+                const { models, metadata } = await lmStudioClient.discoverModels(baseUrl);
+                const preferredModel = this.settings.model || (models.slice().sort((a, b) => compareModels(a, b, metadata))[0] || {}).id || "";
+                if (!this.settings.model && preferredModel) {
+                    this.settings.model = preferredModel;
+                }
+                renderModels(models, metadata, preferredModel);
+                syncConnectionSettingsPanel();
+                this.settings.model = elements.modelSelect.value;
+                settingsStore.write(this.settings);
+
+                if (!models.length) {
+                    setNotice(elements.connectionMessage, `The server at ${baseUrl} responded, but /v1/models returned no models. Load a model in LM Studio and test again.`, "warning");
+                    return;
+                }
+
+                const visionModels = models.filter((model) => (metadata.get(model.id) || {}).type === "vlm");
+                const loadedVision = visionModels.filter((model) => (metadata.get(model.id) || {}).state === "loaded");
+                const loadingVision = visionModels.filter((model) => (metadata.get(model.id) || {}).state === "loading");
+                if (visionModels.length && !loadedVision.length) {
+                    const loadNote = loadingVision.length ? `${loadingVision.length} vision model${loadingVision.length === 1 ? " is" : "s are"} loading` : "no vision model is loaded";
+                    setNotice(elements.connectionMessage, `Connected to ${baseUrl}; ${models.length} model(s) are listed, but ${loadNote}. Load a vision model in LM Studio before analysis.`, "warning");
+                } else if (metadata.size && !visionModels.length) {
+                    setNotice(elements.connectionMessage, `Connected to ${baseUrl}; ${models.length} model(s) are listed, but native metadata reports no vision model. Choose a vision-capable model in LM Studio.`, "warning");
+                } else if (!metadata.size) {
+                    setNotice(elements.connectionMessage, `Connected to ${baseUrl}; ${models.length} model(s) listed. Loaded/vision status is unavailable because optional native model metadata could not be read.`, "success");
+                } else {
+                    setNotice(elements.connectionMessage, `Connected to ${baseUrl}; ${models.length} model(s) listed and ${loadedVision.length || "a"} vision model is loaded.`, "success");
+                }
+            } catch (error) {
+                setNotice(elements.connectionMessage, describeConnectionFailure(error, baseUrl), "error");
+            } finally {
+                elements.testConnection.disabled = app.probing;
+                setButtonBusy(elements.testConnection, false);
+                updateActionAvailability();
+            }
+        }
+    };
+
+    async function copyDiagnosticsLog() {
+        const text = diagnosticsStore.exportText();
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const temporary = document.createElement("textarea");
+                temporary.value = text;
+                temporary.setAttribute("readonly", "");
+                temporary.style.position = "fixed";
+                temporary.style.opacity = "0";
+                document.body.append(temporary);
+                temporary.select();
+                const copied = document.execCommand && document.execCommand("copy");
+                temporary.remove();
+                if (!copied) throw new Error("Clipboard access is unavailable.");
+            }
+            setFolderStatus("Analysis log copied, including retained raw responses.", "success");
+        } catch (error) {
+            setFolderStatus(`Could not copy the log: ${error.message}`, "warning");
+        }
+    }
+
+    function downloadDiagnosticsLog() {
+        const blob = new Blob([diagnosticsStore.exportText()], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `texture-catalog-log-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    app.restoreSettings();
+    app.checkBrowserSupport();
+
+    for (const input of [elements.serverUrl, elements.systemPrompt, elements.outputLanguage, elements.concurrency, elements.maxImageSize, elements.maxTokens, elements.thinkingMode]) {
+        input.addEventListener("change", () => app.persist());
+    }
+    elements.serverUrl.addEventListener("input", () => {
+        syncConnectionSettingsPanel();
+        app.persist();
+    });
+    elements.systemPrompt.addEventListener("input", () => app.persist());
+    elements.outputLanguage.addEventListener("input", () => app.persist());
+    elements.concurrency.addEventListener("change", () => app.persist());
+    elements.maxImageSize.addEventListener("change", () => {
+        const normalized = normalizeSettings({ maxImageSize: elements.maxImageSize.value });
+        elements.maxImageSize.value = String(normalized.maxImageSize);
+        app.persist();
+    });
+    elements.maxTokens.addEventListener("change", () => {
+        const normalized = normalizeSettings({ maxTokens: elements.maxTokens.value });
+        elements.maxTokens.value = String(normalized.maxTokens);
+        app.persist();
+    });
+    elements.thinkingMode.addEventListener("change", () => {
+        app.persist();
+        elements.thinkingHint.textContent = app.settings.verifiedThinkingVariant && app.settings.verifiedThinkingModel === app.settings.model
+            ? `Only the verified ${app.settings.verifiedThinkingVariant} variant is sent when disable thinking is selected.`
+            : app.settings.thinkingMode === "disable"
+                ? "No variant has been verified for this model, so no thinking-specific parameter will be sent. Run the in-app probe first."
+                : "Auto sends no thinking-specific parameter. Disabling remains inactive until a variant is verified by the in-app probe.";
+    });
+    elements.modelSelect.addEventListener("change", () => {
+        app.persist();
+        syncConnectionSettingsPanel();
+        updateActionAvailability();
+    });
+    elements.probeThinking.addEventListener("click", () => app.probeThinkingSettings());
+    elements.confirmThinkingVariant.addEventListener("click", () => app.confirmThinkingVariant());
+    elements.includeSubfolders.addEventListener("change", async () => {
+        const previousValue = app.settings.includeSubfolders;
+        if (directoryCatalog.handle) {
+            const loaded = await app.loadDirectory(directoryCatalog.handle);
+            if (!loaded) {
+                elements.includeSubfolders.checked = previousValue;
+                return;
+            }
+        }
+        app.persist();
+    });
+    elements.soapBubblesEnabled.addEventListener("change", () => {
+        app.persist();
+        progressBubbleView.setEnabled(elements.soapBubblesEnabled.checked);
+    });
+    elements.resetPrompt.addEventListener("click", () => {
+        elements.systemPrompt.value = DEFAULT_PROMPT;
+        app.persist();
+        elements.systemPrompt.focus();
+    });
+    elements.testConnection.addEventListener("click", () => app.testConnection());
+    elements.openFolder.addEventListener("click", () => app.chooseFolder());
+    elements.restoreFolder.addEventListener("click", () => app.restoreLastFolder());
+    elements.scanQuality.addEventListener("click", runLocalQualityScan);
+    elements.moveSelectedRejected.addEventListener("click", moveSelectedToRejected);
+    elements.deleteSelected.addEventListener("click", () => askToDelete([...galleryView.selectedPaths]));
+    elements.deleteDetail.addEventListener("click", () => askToDelete([detailPanel.currentPath]));
+    elements.deleteCancel.addEventListener("click", cancelDeletion);
+    elements.deleteConfirm.addEventListener("click", confirmDeletion);
+    elements.analyzeSelected.addEventListener("click", () => {
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
+        if (!selected.length) return;
+        queueForAnalysis(selected);
+    });
+    elements.analyzeUnanalyzed.addEventListener("click", () => {
+        const items = directoryCatalog.items.filter((item) => item.supported && !item.candidate && (item.status !== "done" || !item.record.analyzedAt));
+        queueForAnalysis(items);
+    });
+    elements.reanalyzeAll.addEventListener("click", () => {
+        const items = directoryCatalog.items.filter((item) => item.supported);
+        if (window.confirm && !window.confirm(`Re-analyze all ${items.length} supported image(s)? Existing catalog metadata will remain unchanged; successful reruns will be staged for review.`)) return;
+        queueForAnalysis(items);
+    });
+    elements.generateNormalSelected.addEventListener("click", () => {
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
+        queueForNormalGeneration(selected);
+    });
+    elements.generateNormalAll.addEventListener("click", () => {
+        queueForNormalGeneration(directoryCatalog.items.filter((item) => item.supported));
+    });
+    elements.exportSelectedNormal.addEventListener("click", () => {
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && validNormalMapForItem(item));
+        void exportNormalMaps(selected, elements.exportSelectedNormal, true);
+    });
+    elements.jobToggle.addEventListener("click", () => {
+        if (app.aiReview) {
+            app.aiReview.abort();
+            updateActionAvailability();
+        } else if (analysisQueue.running || normalGenerationQueue.running) {
+            analysisQueue.stop();
+            normalGenerationQueue.stop();
+        } else if (analysisQueue.pending.length || normalGenerationQueue.pending.length) {
+            void Promise.all([analysisQueue.resume(), normalGenerationQueue.resume()]);
+        } else {
+            queueForNormalGeneration(startTargets());
+        }
+    });
+    elements.showReasoning.addEventListener("change", () => diagnosticsStore.renderAll());
+    elements.copyLog.addEventListener("click", copyDiagnosticsLog);
+    elements.clearLog.addEventListener("click", () => diagnosticsStore.clear());
+    elements.downloadLog.addEventListener("click", downloadDiagnosticsLog);
+    elements.gallerySearch.addEventListener("input", () => galleryView.scheduleRender());
+    elements.statusFilter.addEventListener("change", () => galleryView.render(directoryCatalog.items));
+    elements.categoryFilter.addEventListener("change", () => galleryView.render(directoryCatalog.items));
+    elements.sortOrder.addEventListener("change", () => galleryView.render(directoryCatalog.items));
+    elements.qualityFilter.addEventListener("change", () => galleryView.render(directoryCatalog.items));
+    elements.normalFilter.addEventListener("change", () => galleryView.render(directoryCatalog.items));
+    elements.selectAllShown.addEventListener("change", () => galleryView.setShownSelected(elements.selectAllShown.checked));
+    elements.clearSelection.addEventListener("click", () => galleryView.clearSelection());
+    elements.exportCsv.addEventListener("click", exportCatalogCsv);
+    // The two settings menus lie on top of the page: only one is open, and a click elsewhere or Escape closes it.
+    const toolMenus = [elements.connectionSettings, elements.settingsPanel];
+    document.addEventListener("click", (event) => {
+        for (const menu of toolMenus) {
+            if (menu.open && !menu.contains(event.target)) menu.open = false;
+        }
+    });
+    for (const field of [elements.detailDescription, elements.detailCategory, elements.detailMaterial, elements.detailUsefulnessScore, elements.detailUsefulnessReason, elements.detailMapType, elements.detailTileable, elements.detailColors]) {
+        field.addEventListener("input", () => detailPanel.markDirty());
+        field.addEventListener("change", () => detailPanel.markDirty());
+    }
+    elements.detailTagInput.addEventListener("input", () => detailPanel.markDirty());
+    elements.detailTagInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            detailPanel.addTag();
+        }
+    });
+    elements.addDetailTag.addEventListener("click", () => detailPanel.addTag());
+    elements.saveDetail.addEventListener("click", () => detailPanel.save());
+    elements.discardCandidate.addEventListener("click", () => detailPanel.discardCandidate());
+    elements.closeDetail.addEventListener("click", () => detailPanel.close());
+    elements.copyFilename.addEventListener("click", async () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
+        if (!item) return;
+        try {
+            await navigator.clipboard.writeText(item.fileName);
+            setFolderStatus(`Copied filename: ${item.fileName}`, "success");
+        } catch (error) {
+            setFolderStatus("Clipboard access is unavailable in this browser context.", "warning");
+        }
+    });
+    elements.reanalyzeDetail.addEventListener("click", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
+        if (!item) return;
+        queueForAnalysis([item]);
+    });
+    elements.exportNormalMap.addEventListener("click", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && validNormalMapForItem(candidate));
+        if (item) void exportNormalMaps([item], elements.exportNormalMap, false);
+    });
+    elements.renderNormalMap.addEventListener("click", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
+        if (!item) return;
+        const { parameters, warnings } = readNormalParameters(item);
+        setNormalTuningStatus(
+            warnings.length ? `Adjusted out-of-range values: ${warnings.join(" ")}` : "Re-rendering this image…",
+            warnings.length ? "warning" : "pending"
+        );
+        queueForNormalGeneration([item], parameters);
+    });
+    elements.normalPresetSelect.addEventListener("change", () => applyNormalPreset(elements.normalPresetSelect.value));
+    elements.saveNormalPreset.addEventListener("click", saveNormalPreset);
+    elements.deleteNormalPreset.addEventListener("click", removeNormalPreset);
+    elements.exportNormalPresets.addEventListener("click", exportCustomNormalPresets);
+    document.addEventListener("keydown", (event) => {
+        const openMenu = event.key === "Escape" && toolMenus.find((menu) => menu.open);
+        if (openMenu) {
+            event.preventDefault();
+            openMenu.open = false;
+            return;
+        }
+        if (elements.detailPanel.hidden) return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "s") {
+            event.preventDefault();
+            detailPanel.save();
+            return;
+        }
+        if (event.key === "Escape") {
+            event.preventDefault();
+            detailPanel.close();
+            return;
+        }
+        const target = event.target;
+        if (["INPUT", "TEXTAREA", "SELECT"].includes(target && target.tagName)) return;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const navigable = galleryView.visibleItems.filter((item) => item.supported);
+        if (!navigable.length) return;
+        const current = navigable.findIndex((item) => item.path === detailPanel.currentPath);
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        const nextIndex = current < 0 ? (direction > 0 ? 0 : navigable.length - 1) : (current + direction + navigable.length) % navigable.length;
+        event.preventDefault();
+        galleryView.focusItem(navigable[nextIndex]);
+    });
+    window.addEventListener("beforeunload", (event) => {
+        const hasPendingCandidates = directoryCatalog.items.some((item) => item.candidate);
+        if (!detailPanel.dirty && !hasPendingCandidates) return;
+        event.preventDefault();
+        event.returnValue = "";
+    });
+
+    renderNormalPresetOptions();
+    loadHelperPresets().then((presets) => {
+        helperNormalPresets = presets;
+        renderNormalPresetOptions();
+    });
+    app.testConnection();
+    app.initializeRememberedFolder();
+})();

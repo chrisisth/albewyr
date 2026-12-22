@@ -1,0 +1,51 @@
+# Albewyr
+
+Albewyr catalogs game textures and turns albedo images into normal maps, entirely on your own machine.
+
+- **Catalog** a folder of textures and sprites. A local vision model in [LM Studio](https://lmstudio.ai/) describes, tags and rates each image.
+- **Check quality** without a model: unreadable, tiny, blank or near-duplicate images.
+- **Generate normal maps** with [DeepBump](https://github.com/HugoTini/DeepBump), tune the settings side by side, and export PNG or ZIP.
+
+## What you need
+
+- A recent Chrome or Edge (the app uses the File System Access API).
+- Python 3.
+- For image descriptions: LM Studio with a vision model, its local server on `http://localhost:1234` and **Enable CORS** switched on.
+- For normal maps: DeepBump (see below).
+
+## Start the catalog
+
+```bash
+python -m http.server 8000 --directory tools/texture-catalog
+```
+
+Open <http://localhost:8000>.
+
+## Normal maps
+
+DeepBump is not included. It is a separate project under the GPL-3.0 license. Clone it into `tools/DeepBump` and give it its own environment (Python 3.10 or 3.11):
+
+```powershell
+git clone https://github.com/HugoTini/DeepBump.git tools\DeepBump
+python -m venv tools\DeepBump\.venv
+tools\DeepBump\.venv\Scripts\python.exe -m pip install numpy==1.26.4 onnxruntime==1.15.1 imageio==2.39.0 pillow
+tools\DeepBump\.venv\Scripts\python.exe tools\texture-catalog\normal_loop_server.py
+```
+
+On Linux and macOS the interpreter is `tools/DeepBump/.venv/bin/python`.
+
+Open <http://127.0.0.1:8765/> for the catalog, or <http://127.0.0.1:8765/normal-loop.html> to tune settings.
+
+To generate maps from the command line for the images in a catalog file:
+
+```powershell
+python tools\normal_gen\generate_normals.py --catalog path\to\catalog.json --textures path\to\textures
+```
+
+Run it with `--help` for all options.
+
+More details are in [`tools/texture-catalog/README.md`](tools/texture-catalog/README.md).
+
+## License
+
+[MIT](LICENSE)

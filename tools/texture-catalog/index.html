@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#000000">
+    <meta name="description" content="A local texture and sample-image catalog powered by your LM Studio server.">
+    <title>Texture Catalog</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="main.js" type="module"></script>
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <div class="app-frame">
+        <header class="topbar">
+            <h1 class="visually-hidden">Texture Catalog</h1>
+            <div class="folder-actions">
+                <button id="open-folder" class="button primary" type="button">Open folder</button>
+                <button id="restore-folder" class="button" type="button" disabled>Restore last folder</button>
+                <label class="include-folders" for="include-subfolders">
+                    <input id="include-subfolders" name="include-subfolders" type="checkbox" checked>
+                    <span>Include subfolders</span>
+                </label>
+                <span id="folder-name" class="folder-name">No folder selected</span>
+            </div>
+            <div id="connection-message" class="notice" role="status" aria-live="polite" hidden></div>
+            <div class="tool-menus">
+                <details id="connection-settings" class="connection-settings tool-menu">
+                    <summary>
+                        <span>LM Studio</span>
+                        <span id="connection-settings-summary" class="connection-summary-hint">Needs setup</span>
+                    </summary>
+                    <div class="connection-panel" aria-label="LM Studio connection">
+                        <label class="server-field" for="server-url">
+                            <span>LM Studio server</span>
+                            <input id="server-url" name="server-url" type="url" inputmode="url" autocomplete="url" spellcheck="false">
+                        </label>
+                        <button id="test-connection" class="button primary" type="button">Test connection</button>
+                        <label class="model-field" for="model-select">
+                            <span>Vision model</span>
+                            <select id="model-select" name="model" aria-describedby="model-hint">
+                                <option value="">Test the server to load models</option>
+                            </select>
+                        </label>
+                        <span id="model-hint" class="field-hint">Models come from the OpenAI-compatible /v1/models endpoint.</span>
+                    </div>
+                </details>
+                <details id="settings-panel" class="settings-panel tool-menu">
+                    <summary>
+                        <span>Analysis settings</span>
+                    </summary>
+                    <div class="settings-content">
+                        <div class="settings-grid">
+                            <label class="setting-field prompt-field" for="system-prompt">
+                                <span>System prompt</span>
+                                <textarea id="system-prompt" name="system-prompt" rows="6" spellcheck="true"></textarea>
+                                <button id="reset-prompt" class="button subtle" type="button">Reset to default</button>
+                            </label>
+                            <div class="setting-stack">
+                                <label class="setting-field" for="output-language">
+                                    <span>Output language</span>
+                                    <input id="output-language" name="output-language" type="text" maxlength="40" autocomplete="off">
+                                </label>
+                                <label class="setting-field" for="concurrency">
+                                    <span>Concurrent requests</span>
+                                    <select id="concurrency" name="concurrency">
+                                        <option value="1">1 · safest</option>
+                                        <option value="2">2</option>
+                                        <option value="3">3</option>
+                                        <option value="4">4</option>
+                                    </select>
+                                </label>
+                                <label class="setting-field" for="max-image-size">
+                                    <span>Maximum image side</span>
+                                    <div class="input-with-unit">
+                                        <input id="max-image-size" name="max-image-size" type="number" min="256" max="4096" step="128" inputmode="numeric">
+                                        <span>px</span>
+                                    </div>
+                                </label>
+                                <label class="setting-field" for="max-tokens">
+                                    <span>Maximum response tokens</span>
+                                    <div class="input-with-unit">
+                                        <input id="max-tokens" name="max-tokens" type="number" min="256" max="16384" step="256" inputmode="numeric">
+                                        <span>tokens</span>
+                                    </div>
+                                </label>
+                                <label class="setting-field" for="thinking-mode">
+                                    <span>Thinking</span>
+                                    <select id="thinking-mode" name="thinking-mode">
+                                        <option value="auto">Auto (default)</option>
+                                        <option value="disable">Try to disable thinking</option>
+                                    </select>
+                                </label>
+                                <p id="thinking-hint" class="field-hint">Auto sends no thinking-specific parameter. Disabling is used only after a successful in-app probe.</p>
+                                <button id="probe-thinking" class="button" type="button" disabled>Probe thinking settings</button>
+                                <p class="field-hint">Preferences are saved in this browser only. Source images will never be changed.</p>
+                            </div>
+                        </div>
+                        <output id="probe-status" class="probe-status" role="status" aria-live="polite"></output>
+                        <div id="probe-results" class="probe-results" hidden>
+                            <p id="probe-selection-hint" class="field-hint">Select a supported option to confirm it as the Thinking default.</p>
+                            <div class="probe-table-wrap">
+                                <table class="probe-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Default</th>
+                                            <th scope="col">Variant</th>
+                                            <th scope="col">HTTP</th>
+                                            <th scope="col">Reasoning</th>
+                                            <th scope="col">Answer</th>
+                                            <th scope="col">Finish</th>
+                                            <th scope="col">First token</th>
+                                            <th scope="col">JSON</th>
+                                            <th scope="col">Status / error</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="probe-results-body"></tbody>
+                                </table>
+                            </div>
+                            <button id="confirm-thinking-variant" class="button primary" type="button" disabled>Confirm selected variant as default</button>
+                        </div>
+                    </div>
+                </details>
+                <a class="button subtle" href="normal-loop.html">Normal-map tuning</a>
+            </div>
+        </header>
+
+        <div id="browser-notice" class="notice warning" role="status" hidden></div>
+        <main id="main-content" class="main-content">
+            <div class="workspace-tools">
+                <div class="job-controls" aria-label="Selection, image quality, analysis, and normal-map actions">
+                    <fieldset class="action-group group-selection">
+                        <legend>Selection</legend>
+                        <label class="select-all" for="select-all-shown"><input id="select-all-shown" type="checkbox" disabled><span>Select all shown</span></label>
+                        <output id="selected-count" class="selected-count" aria-live="polite">0 selected</output>
+                        <button id="clear-selection" class="button" type="button" disabled>Clear</button>
+                        <button id="move-selected-rejected" class="button" type="button" disabled>Move selected to _rejected</button>
+                        <button id="delete-selected" class="button danger" type="button" disabled>Delete selected</button>
+                    </fieldset>
+                    <fieldset class="action-group group-quality">
+                        <legend>Quality check</legend>
+                        <button id="scan-quality" class="button" type="button" disabled>Scan image quality</button>
+                        <label class="select-all" for="ai-quality-check" title="After the local scan, send the flagged images to the vision model for a score"><input id="ai-quality-check" type="checkbox"><span>AI review of flagged</span></label>
+                        <output id="quality-scan-status" class="quality-scan-status" aria-live="polite">Local scan not run</output>
+                    </fieldset>
+                    <fieldset class="action-group group-analysis">
+                        <legend>AI analysis</legend>
+                        <button id="analyze-selected" class="button" type="button" disabled>Analyze selected</button>
+                        <button id="analyze-unanalyzed" class="button" type="button" disabled>Analyze all unanalyzed</button>
+                        <button id="reanalyze-all" class="button" type="button" disabled>Re-analyze all</button>
+                    </fieldset>
+                    <fieldset class="action-group group-normal">
+                        <legend>Normal maps</legend>
+                        <button id="generate-normal-selected" class="button" type="button" disabled>Generate selected</button>
+                        <button id="generate-normal-all" class="button" type="button" disabled>Generate all</button>
+                        <button id="export-selected-normal" class="button" type="button" disabled>Export selected maps (ZIP)</button>
+                    </fieldset>
+                    <fieldset class="action-group group-run">
+                        <legend>Run</legend>
+                        <button id="job-toggle" class="button primary" type="button" disabled>Start / Resume</button>
+                        <output id="job-status" class="job-status" aria-live="polite">Idle</output>
+                    </fieldset>
+                </div>
+                <output id="rejection-status" class="rejection-status" aria-live="polite" hidden></output>
+                <div class="progress-row">
+                <div class="job-feedback" aria-label="Analysis progress">
+                    <div id="progress-track" class="progress-track" role="progressbar" aria-label="Images analyzed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div id="progress-fill" class="progress-fill"></div>
+                    </div>
+                    <div class="progress-readouts">
+                        <output id="progress-label" aria-live="polite">0 / 0 · 0% · ETA —</output>
+                        <output id="job-state" aria-live="polite">Idle</output>
+                        <label class="bubble-toggle" for="soap-bubbles-enabled">
+                            <input id="soap-bubbles-enabled" name="soap-bubbles-enabled" type="checkbox" checked>
+                            <span>Soap bubbles</span>
+                        </label>
+                    </div>
+                    <div id="active-activity" class="active-activity" role="status" aria-live="polite" aria-busy="false" hidden>
+                        <span id="active-activity-loader" class="active-activity-loader" aria-hidden="true"></span>
+                        <span id="active-activity-text" class="active-activity-text">No image currently active</span>
+                    </div>
+                </div>
+                <div class="job-feedback normal-generation-feedback" aria-label="Normal-map generation progress">
+                    <div id="normal-generation-progress-track" class="progress-track" role="progressbar" aria-label="Normal maps generated" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div id="normal-generation-progress-fill" class="progress-fill"></div>
+                    </div>
+                    <div class="progress-readouts">
+                        <output id="normal-generation-progress-label" aria-live="polite">0 / 0 · 0%</output>
+                        <output id="normal-generation-status" class="normal-generation-status" aria-live="polite">Idle</output>
+                    </div>
+                    <ol id="normal-generation-errors" class="normal-generation-errors" aria-label="Per-image normal-map generation failures" hidden></ol>
+                    <output id="normal-export-status" class="normal-export-status" aria-live="polite"></output>
+                </div>
+                </div>
+                <details id="event-log-panel" class="event-log-panel">
+                    <summary>
+                        <span>Analysis log</span>
+                        <span id="log-count" class="summary-hint">0 highlights · 0 raw</span>
+                    </summary>
+                    <div class="log-toolbar">
+                        <label class="include-folders" for="show-reasoning">
+                            <input id="show-reasoning" type="checkbox" checked>
+                            <span>Show reasoning text in Debug</span>
+                        </label>
+                        <button id="copy-log" class="button subtle" type="button">Copy log</button>
+                        <button id="clear-log" class="button subtle" type="button">Clear log</button>
+                        <button id="download-log" class="button subtle" type="button">Download log (.txt)</button>
+                    </div>
+                    <ol id="event-log-list" class="event-log-list"></ol>
+                    <p id="event-log-empty" class="field-hint">No analysis events yet.</p>
+                    <section id="run-summary" class="run-summary" aria-label="Completed run summaries" role="log" aria-live="polite" aria-relevant="additions" hidden>
+                        <h3 class="run-summary-heading">Completed runs</h3>
+                        <ol id="run-summary-entries" class="run-summary-entries"></ol>
+                    </section>
+                </details>
+                <div class="browse-controls" aria-label="Browse and filter catalog">
+                    <label class="search-field" for="gallery-search">
+                        <span>Search</span>
+                        <input id="gallery-search" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
+                    </label>
+                    <label class="filter-field" for="status-filter">
+                        <span>Status</span>
+                        <select id="status-filter">
+                            <option value="all">All statuses</option>
+                            <option value="weak">Weak or duplicate</option>
+                            <option value="pending">Pending</option>
+                            <option value="running">Running</option>
+                            <option value="review">Pending review</option>
+                            <option value="done">Done</option>
+                            <option value="error">Error</option>
+                            <option value="unsupported">Unsupported</option>
+                            <option value="edited">Edited</option>
+                        </select>
+                    </label>
+                    <label class="filter-field" for="category-filter">
+                        <span>Category</span>
+                        <select id="category-filter"><option value="all">All categories</option></select>
+                    </label>
+                    <label class="filter-field" for="sort-order">
+                        <span>Sort</span>
+                        <select id="sort-order">
+                            <option value="name-asc">Name A–Z</option>
+                            <option value="name-desc">Name Z–A</option>
+                            <option value="status">Status</option>
+                            <option value="usefulness-asc">Least useful</option>
+                        </select>
+                    </label>
+                    <label class="filter-field" for="quality-filter">
+                        <span>Quality check</span>
+                        <select id="quality-filter">
+                            <option value="all">All images</option>
+                            <option value="checked">Checked</option>
+                            <option value="flagged">Checked: flagged</option>
+                            <option value="passed">Checked: passed</option>
+                            <option value="unchecked">Not checked</option>
+                        </select>
+                    </label>
+                    <label class="filter-field" for="normal-filter">
+                        <span>Normal map</span>
+                        <select id="normal-filter">
+                            <option value="all">All images</option>
+                            <option value="with">With normal map</option>
+                            <option value="without">Without normal map</option>
+                        </select>
+                    </label>
+                    <button id="export-csv" class="button" type="button" disabled>Export CSV</button>
+                </div>
+            </div>
+            <div class="workspace-layout">
+                <section id="library-section" class="library-section" aria-labelledby="library-heading">
+                    <h2 id="library-heading" class="visually-hidden">Texture folder</h2>
+                    <div class="gallery-heading">
+                        <h3>Images</h3>
+                        <span id="item-count" class="field-hint">0 files</span>
+                        <div id="folder-status" class="folder-status" role="status" aria-live="polite">Choose a folder to scan its supported texture images.</div>
+                    </div>
+                    <div id="gallery-empty" class="gallery-empty">
+                        <p>Select a folder to see its image inventory.</p>
+                        <span class="field-hint">Supported images are previewed locally; known unsupported texture formats are shown as skipped.</span>
+                    </div>
+                    <div id="gallery-grid" class="gallery-grid" aria-label="Texture image inventory"></div>
+                </section>
+                <div id="workspace-divider" class="workspace-divider" role="separator" aria-orientation="vertical" aria-label="Resize Local image library" aria-controls="library-section detail-panel" aria-valuemin="250" aria-valuemax="560" aria-valuenow="360" aria-valuetext="Library width 360 pixels" tabindex="0" hidden></div>
+                <aside id="detail-panel" class="detail-panel" aria-labelledby="detail-heading" hidden>
+                    <header class="detail-header">
+                        <div>
+                            <p class="eyebrow">Selected asset</p>
+                            <h2 id="detail-heading">Image details</h2>
+                            <p id="detail-filename" class="detail-filename"></p>
+                        </div>
+                        <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                    </header>
+                    <div class="detail-body">
+                        <section class="detail-preview-column" aria-label="Source and generated normal-map previews">
+                            <div class="detail-preview-stack">
+                                <div class="detail-preview-block">
+                                    <span class="detail-preview-label">Source texture</span>
+                                    <div class="detail-preview-frame">
+                                        <img id="detail-preview" class="detail-preview" alt="">
+                                        <div id="detail-preview-status" class="detail-preview-status" role="status" aria-live="polite" aria-busy="false" hidden></div>
+                                    </div>
+                                </div>
+                                <div id="detail-normal-preview-frame" class="detail-preview-block" hidden>
+                                    <span class="detail-preview-label">Generated normal map</span>
+                                    <div class="detail-preview-frame">
+                                        <img id="detail-normal-preview" class="detail-preview" alt="">
+                                        <output id="detail-normal-preview-status" class="detail-preview-status" role="status" aria-live="polite" hidden></output>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="detail-actions">
+                                <button id="copy-filename" class="button" type="button">Copy filename</button>
+                                <button id="reanalyze-detail" class="button" type="button">Re-analyze image</button>
+                                <button id="export-normal-map" class="button" type="button" disabled>Export normal PNG</button>
+                                <button id="delete-detail" class="button danger" type="button">Delete image</button>
+                            </div>
+                        </section>
+                        <div class="detail-edit-column">
+                            <section id="candidate-review" class="candidate-review" aria-labelledby="candidate-review-heading" hidden>
+                                <header class="candidate-review-header">
+                                    <div>
+                                        <h3 id="candidate-review-heading">Re-analysis review</h3>
+                                        <p id="candidate-review-status">This candidate is not saved.</p>
+                                    </div>
+                                    <button id="discard-candidate" class="button subtle" type="button">Discard candidate</button>
+                                </header>
+                                <div class="review-table-wrap">
+                                    <table class="review-table">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Field</th>
+                                                <th scope="col">Saved value</th>
+                                                <th scope="col">New suggestion</th>
+                                                <th scope="col">Use in draft</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="candidate-review-rows"></tbody>
+                                    </table>
+                                </div>
+                            </section>
+                            <section class="normal-map-tuning" aria-labelledby="normal-map-tuning-heading">
+                                <header class="normal-map-tuning-header">
+                                    <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
+                                    <span class="field-hint">Default values</span>
+                                </header>
+                                <p class="field-hint">Adjust this image’s parameters and re-render only this map.</p>
+                                <div class="normal-map-preset-controls">
+                                    <label class="setting-field" for="normal-preset-select">
+                                        <span>Parameter preset</span>
+                                        <select id="normal-preset-select"></select>
+                                    </label>
+                                    <label class="setting-field" for="normal-preset-name">
+                                        <span>Custom preset name</span>
+                                        <input id="normal-preset-name" type="text" maxlength="60" placeholder="Name this parameter set">
+                                    </label>
+                                    <div class="normal-map-preset-actions">
+                                        <button id="save-normal-preset" class="button" type="button">Save custom preset</button>
+                                        <button id="delete-normal-preset" class="button" type="button" disabled>Delete preset</button>
+                                        <button id="export-normal-presets" class="button subtle" type="button">Export presets JSON</button>
+                                    </div>
+                                    <output id="normal-preset-status" aria-live="polite"></output>
+                                </div>
+                                <div class="normal-map-parameters">
+                                    <label class="setting-field" for="normal-overlap">
+                                        <span>Overlap</span>
+                                        <select id="normal-overlap"></select>
+                                    </label>
+                                    <label class="setting-field" for="normal-contrast">
+                                        <span>Contrast</span>
+                                        <input id="normal-contrast" type="number" step="0.05">
+                                    </label>
+                                    <label class="setting-field" for="normal-brightness">
+                                        <span>Brightness</span>
+                                        <input id="normal-brightness" type="number" step="0.05">
+                                    </label>
+                                    <label class="setting-field" for="normal-grayscale">
+                                        <span>Grayscale</span>
+                                        <input id="normal-grayscale" type="number" step="0.05">
+                                    </label>
+                                    <label class="setting-field" for="normal-pre-blur">
+                                        <span>Pre-blur</span>
+                                        <input id="normal-pre-blur" type="number" step="0.1">
+                                    </label>
+                                    <label class="setting-field" for="normal-strength">
+                                        <span>Normal strength</span>
+                                        <input id="normal-strength" type="number" step="0.05">
+                                    </label>
+                                    <label class="setting-field" for="normal-blur">
+                                        <span>Normal blur</span>
+                                        <input id="normal-blur" type="number" step="0.1">
+                                    </label>
+                                    <label class="setting-field" for="normal-detail">
+                                        <span>Detail</span>
+                                        <input id="normal-detail" type="number" step="0.05">
+                                    </label>
+                                </div>
+                                <div class="normal-map-tuning-actions">
+                                    <button id="render-normal-map" class="button primary" type="button">Re-render this image</button>
+                                    <output id="normal-tuning-status" aria-live="polite"></output>
+                                </div>
+                            </section>
+                            <p id="detail-quality" class="detail-quality"></p>
+                            <div class="detail-fields">
+                                <label class="setting-field" for="detail-description">
+                                    <span>Description</span>
+                                    <textarea id="detail-description" rows="4"></textarea>
+                                </label>
+                                <label class="setting-field" for="detail-category">
+                                    <span>Category</span>
+                                    <input id="detail-category" type="text" maxlength="80">
+                                </label>
+                                <label class="setting-field" for="detail-material">
+                                    <span>Material</span>
+                                    <input id="detail-material" type="text" maxlength="120">
+                                </label>
+                                <label class="setting-field" for="detail-usefulness-score">
+                                    <span>Usefulness score</span>
+                                    <select id="detail-usefulness-score">
+                                        <option value="">Not rated</option>
+                                        <option value="1">1 · Not useful</option>
+                                        <option value="2">2 · Weak</option>
+                                        <option value="3">3 · Usable</option>
+                                        <option value="4">4 · Good</option>
+                                        <option value="5">5 · Highly useful</option>
+                                    </select>
+                                </label>
+                                <label class="setting-field" for="detail-usefulness-reason">
+                                    <span>Usefulness reason</span>
+                                    <input id="detail-usefulness-reason" type="text" maxlength="160" autocomplete="off">
+                                </label>
+                                <label class="setting-field" for="detail-map-type">
+                                    <span>Map type</span>
+                                    <select id="detail-map-type">
+                                        <option value="albedo">Albedo</option>
+                                        <option value="normal">Normal</option>
+                                        <option value="roughness">Roughness</option>
+                                        <option value="height">Height</option>
+                                        <option value="ao">AO</option>
+                                        <option value="metallic">Metallic</option>
+                                        <option value="emissive">Emissive</option>
+                                        <option value="mask">Mask</option>
+                                        <option value="ui">UI</option>
+                                        <option value="other">Other</option>
+                                        <option value="unknown">Unknown</option>
+                                    </select>
+                                </label>
+                                <label class="setting-field" for="detail-tileable">
+                                    <span>Tileable</span>
+                                    <select id="detail-tileable">
+                                        <option value="yes">Yes</option>
+                                        <option value="no">No</option>
+                                        <option value="unknown">Unknown</option>
+                                    </select>
+                                </label>
+                                <label class="setting-field" for="detail-colors">
+                                    <span>Main colors</span>
+                                    <input id="detail-colors" type="text" placeholder="charcoal, tan, ivory">
+                                </label>
+                                <div class="setting-field">
+                                    <span>Tags</span>
+                                    <div id="detail-tags" class="tag-list" aria-label="Image tags"></div>
+                                    <div class="tag-entry-row">
+                                        <input id="detail-tag-input" type="text" maxlength="50" placeholder="Add a tag" aria-label="Add a tag">
+                                        <button id="add-detail-tag" class="button subtle" type="button">Add</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <details id="detail-debug" class="detail-debug">
+                        <summary>Debug history</summary>
+                        <ol id="detail-debug-events" class="event-log-list debug-event-list"></ol>
+                        <p class="debug-response-label">Latest raw response</p>
+                        <pre id="detail-debug-response" class="debug-response">No response retained for this image.</pre>
+                    </details>
+                    <footer class="detail-footer">
+                        <span id="edited-indicator" class="field-hint"></span>
+                        <button id="save-detail" class="button primary" type="button">Save changes</button>
+                    </footer>
+                </aside>
+            </div>
+        </main>
+
+        <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-message">
+            <p id="delete-message"></p>
+            <div class="delete-dialog-actions">
+                <button id="delete-cancel" class="button" type="button">No, keep</button>
+                <button id="delete-confirm" class="button danger" type="button">Yes, delete</button>
+            </div>
+        </dialog>
+
+        <footer class="app-footer">
+            <span>Client-only · Selected images can be moved into _rejected; files are only deleted after you confirm</span>
+            <span id="save-indicator" aria-live="polite">Settings are local to this browser</span>
+        </footer>
+    </div>
+    <div id="completion-bubbles" class="progress-bubbles" role="log" aria-label="Recent image completion progress" aria-live="polite" aria-relevant="additions" hidden></div>
+</body>
+</html>
