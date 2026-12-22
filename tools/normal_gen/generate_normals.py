@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 TEXTURES = REPO / "textures"
-CATALOG = TEXTURES / "catalog_backup.json"
+CATALOG = TEXTURES / "catalog.json"
 DEEPBUMP = REPO / "tools" / "DeepBump"
 DEEPBUMP_CLI = DEEPBUMP / "cli.py"
 DEEPBUMP_PYTHON = DEEPBUMP / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -127,7 +127,7 @@ def main() -> int:
         help="include an exact catalog-relative path; may be repeated",
     )
     parser.add_argument(
-        "--catalog", type=Path, default=CATALOG, help="catalog JSON (default: textures/catalog_backup.json)"
+        "--catalog", type=Path, default=CATALOG, help="catalog JSON (default: textures/catalog.json)"
     )
     parser.add_argument("--textures", type=Path, default=TEXTURES, help="texture root for catalog paths")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="separate output root")

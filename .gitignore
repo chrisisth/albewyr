@@ -1,0 +1,13 @@
+# DeepBump checkout and its environment (a separate GPL-3.0 project)
+tools/DeepBump/
+
+# Generated normal maps, runs and saved presets
+tools/texture-catalog/normal-loop-output/
+tools/texture-catalog/normal-presets.json
+tools/normal_gen/output/
+
+# Your own textures
+textures/
+
+__pycache__/
+*.pyc
