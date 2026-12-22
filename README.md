@@ -8,6 +8,10 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 ## Screenshots
 
+The catalog with its filters and actions:
+
+![Catalog view with a grid of textures and their normal maps](docs/images/catalog.png)
+
 Review the suggestions of a re-analysis field by field:
 
 ![Re-analysis review comparing saved values with new suggestions](docs/images/re-analysis-review.png)
