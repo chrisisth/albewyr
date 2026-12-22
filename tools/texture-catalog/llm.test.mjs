@@ -4,7 +4,7 @@ import test from "node:test";
 
 const llmSource = await readFile(new URL("./llm.js", import.meta.url), "utf8");
 const llmModuleUrl = `data:text/javascript;base64,${Buffer.from(llmSource).toString("base64")}`;
-const { createAnalysisParser, createAnalysisSchema } = await import(llmModuleUrl);
+const { createAnalysisParser, createAnalysisSchema, singleWordCategory } = await import(llmModuleUrl);
 
 const mapTypes = ["albedo", "normal", "unknown"];
 const tileableValues = ["yes", "no", "unknown"];
@@ -73,4 +73,22 @@ test("analysis schema keeps required fields strict and parser rejects incomplete
         usefulnessScore: 3,
         usefulnessReason: "Detailed surface\nwith visible blur."
     }).usefulnessReason, "Detailed surface with visible blur.");
+});
+test("a category is always reduced to one word", () => {
+    const cases = {
+        "Texture / Fur / Sheepskin": "Fur",
+        "Fabric Texture": "Fabric",
+        "Textile / Fabric": "Textile",
+        "Upholstery / Interior Trim": "Upholstery",
+        "Interior Trim": "Trim",
+        "Nature / Wood / Bark": "Wood",
+        "Textures > Materials": "other",
+        "Texture": "other",
+        "sci-fi": "sci-fi",
+        "UI": "UI",
+        "metal": "metal"
+    };
+    for (const [input, expected] of Object.entries(cases)) assert.equal(singleWordCategory(input), expected, input);
+    const parsed = parseAnalysisContent(JSON.stringify({ description: "Grey fur", category: "Texture / Fur / Sheepskin", tags: ["a", "b", "c", "d", "e"], usefulnessScore: 5, usefulnessReason: "Good." }));
+    assert.equal(parsed.category, "Fur");
 });

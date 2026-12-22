@@ -35,11 +35,26 @@ export function createAnalysisSchema({ mapTypes, tileableValues }) {
     };
 }
 
+// Words that say nothing about what the image shows.
+const GENERIC_CATEGORY_WORDS = new Set(["texture", "textures", "textur", "texturen", "material", "materials", "asset", "assets", "surface", "surfaces", "nature", "image", "pbr"]);
+
+// Small models answer "Texture / Fur / Sheepskin" or "Fabric Texture" although one word is asked for.
+// Takes the first part that names something, and its last word ("interior trim" is a trim).
+export function singleWordCategory(value) {
+    for (const part of String(value).split(/[\/\\>,;|&:()]+/)) {
+        const words = part.split(/\s+/).map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+        const meaningful = words.filter((word) => word && !GENERIC_CATEGORY_WORDS.has(word.toLowerCase()));
+        if (meaningful.length) return meaningful.at(-1);
+    }
+    return "other";
+}
+
 export function createAnalysisParser({ mapTypes, tileableValues, cleanText, plainColorName }) {
     function normalizeAnalysis(value) {
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The model response was not a JSON object.");
         const description = cleanText(value.description, 500);
-        const category = cleanText(value.category, 80);
+        const rawCategory = cleanText(value.category, 80);
+        const category = rawCategory && singleWordCategory(rawCategory);
         const material = cleanText(value.material, 120);
         const usefulnessScore = value.usefulnessScore;
         const usefulnessReason = cleanText(value.usefulnessReason, 160);
@@ -449,7 +464,7 @@ export function createLmStudioClient({ normalizeRelativePath, createJpegDataUrl,
                 messages: [
                     {
                         role: "system",
-                        content: `${settings.systemPrompt}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image; note visible blur, watermarks, low resolution, or non-texture content when relevant.`
+                        content: `${settings.systemPrompt}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set category to exactly one word, never a path or a list. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image; note visible blur, watermarks, low resolution, or non-texture content when relevant.`
                     },
                     {
                         role: "user",
