@@ -30,7 +30,23 @@ import { reviewImage } from "./ai-review.js";
         ["gold", 255, 215, 0], ["maroon", 128, 0, 0], ["cream", 255, 253, 208], ["slate gray", 112, 128, 144]
     ];
     const ANALYSIS_SCHEMA = createAnalysisSchema({ mapTypes: MAP_TYPES, tileableValues: TILEABLE_VALUES });
-    const DEFAULT_PROMPT = "You are cataloging a texture or sample image asset for a game or website, not a photograph of a person or holiday. Describe only visible properties and plausible asset use. Return a concise 1–2 sentence description, one useful category, 5–12 searchable tags, the likely material, map type, whether it appears tileable, its main plain-language colors, a usefulness score from 1 to 5, and a concise one-line reason for that score. Do not invent details that cannot be seen. Write all text values in the requested output language.";
+    const DEFAULT_PROMPT = `You are a cataloging assistant for a library of texture and sample images used in games, 3D work and websites. The entries are used later to search for and quickly find assets, so be accurate, specific and consistent.
+
+Look at the image and fill these fields:
+
+- description: 1-2 plain sentences. Say what the surface or asset looks like (material, pattern, condition, style) and what it is useful for. Mention unique features (a window, a crack, a logo) only briefly.
+- category: exactly one of: wood, metal, stone, brick, concrete, ground, fabric, leather, plastic, glass, paper, foliage, water, sky, food, organic, sci-fi, fantasy, ui, pattern, decal, noise, other. Always use these English names, whatever the output language.
+- tags: 5-12 lowercase search keywords, most useful first. Cover material, surface qualities (rough, smooth, weathered, cracked, glossy, damp), pattern or shape, visual style (photorealistic, stylized, hand-painted, pixel art, vector), setting or mood (medieval, industrial, urban, natural) and typical use (floor, wall, terrain, roof, skin, background). Add common synonyms. No duplicates, and don't repeat the color names.
+- material: the main material in one or two words (e.g. "red brick"), or "unknown".
+- map_type: albedo = ordinary color texture (the default for normal-looking images); normal = mostly blue/purple normal map; roughness, height, ao, metallic = grayscale utility maps; emissive = glowing parts on black; mask = black/white mask; ui = interface element or icon; other; unknown.
+- tileable: "yes" only if the image is a flat, evenly lit surface or pattern with no perspective, vignette, light gradient or unique object, so that repeating it would look seamless. "no" if any of those are present (e.g. a wall photo with a window). "unknown" if you cannot tell.
+- colors: 1-5 main colors as plain color names.
+
+Rules:
+- Describe only what is visible. Do not invent places, brands, scale or purpose that cannot be seen.
+- A file name or folder may be given as a hint (suffixes like _n, _normal, _rough, _ao, _height, _albedo, _diffuse). Use it only if it matches the image.
+- Be brief. Do not deliberate at length; answer directly with the JSON object only.
+- Write description, tags, material and colors in {language}. The values of category, map_type and tileable always use the exact English words given above.`;
     const DEFAULTS = Object.freeze({
         serverUrl: "http://localhost:1234",
         model: "",
@@ -2889,7 +2905,7 @@ import { reviewImage } from "./ai-review.js";
                     messages: [
                         {
                             role: "system",
-                            content: `${settings.systemPrompt}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image.`
+                            content: `${settings.systemPrompt.replaceAll("{language}", settings.outputLanguage)}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image.`
                         },
                         {
                             role: "user",

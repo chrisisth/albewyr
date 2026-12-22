@@ -36,7 +36,7 @@ Measured on an RTX 3070 (8 GB) with 10 images and 80 requests per model, one req
 | Qwen3.5-4B-Claude-4.6-Opus-Reasoning-Distilled-v2, Q5_K_M (recommended) | 3.75 GB | 64000 | 10–12 s | about 5.5 GB |
 | Qwen3.5-9B-Claude-4.6-Opus-Reasoning-Distilled-v2, Q4_K_M | 6.55 GB | 8192 | 22–24 s | peak about 6.9 GB |
 
-Use the 4B model. The 9B model took about twice as long and was no better at categories; its usefulness scores only spread a little more. Neither produced invalid JSON. Both often answer with more than one word for the material.
+Use the 4B model. The 9B model took about twice as long and was not clearly better. Neither produced invalid JSON. The timings were measured with an earlier default prompt.
 
 ## Start the catalog
 
