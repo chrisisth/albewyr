@@ -27,6 +27,17 @@ Adjust a normal map with presets and parameters:
 - For image descriptions: LM Studio with a vision model, its local server on `http://localhost:1234` and **Enable CORS** switched on.
 - For normal maps: DeepBump (see below).
 
+## Which model
+
+Measured on an RTX 3070 (8 GB) with 10 images and 80 requests per model, one request at a time, both models fully on the GPU:
+
+| Model | File size | Context loaded | Median per image | VRAM |
+| --- | --- | --- | --- | --- |
+| Qwen3.5-4B-Claude-4.6-Opus-Reasoning-Distilled-v2, Q5_K_M (recommended) | 3.75 GB | 64000 | 10–12 s | about 5.5 GB |
+| Qwen3.5-9B-Claude-4.6-Opus-Reasoning-Distilled-v2, Q4_K_M | 6.55 GB | 8192 | 22–24 s | peak about 6.9 GB |
+
+Use the 4B model. The 9B model took about twice as long and was no better at categories; its usefulness scores only spread a little more. Neither produced invalid JSON. Both often answer with more than one word for the material.
+
 ## Start the catalog
 
 ```bash
