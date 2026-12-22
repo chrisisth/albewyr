@@ -327,6 +327,7 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .candidate-review-header h3 { margin: 0; color: var(--text); font-size: 12px; }
 .candidate-review-header p { margin: 2px 0 0; color: var(--text-muted); font: 9px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
 .candidate-review-header .button { flex: none; }
+.candidate-review-actions, .detail-header-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .review-table-wrap { max-width: 100%; overflow: auto; border: 1px solid rgba(90, 85, 80, .55); }
 .review-table { width: 100%; min-width: 600px; border-collapse: collapse; color: var(--text-soft); background: rgba(0, 0, 0, .35); font: 9px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .review-table th, .review-table td { max-width: 220px; padding: 5px 6px; border-bottom: 1px solid rgba(90, 85, 80, .35); text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }

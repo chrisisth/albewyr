@@ -294,7 +294,10 @@
                             <h2 id="detail-heading">Image details</h2>
                             <p id="detail-filename" class="detail-filename"></p>
                         </div>
-                        <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                        <div class="detail-header-actions">
+                            <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
+                            <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                        </div>
                     </header>
                     <div class="detail-body">
                         <section class="detail-preview-column" aria-label="Source and generated normal-map previews">
@@ -328,7 +331,10 @@
                                         <h3 id="candidate-review-heading">Re-analysis review</h3>
                                         <p id="candidate-review-status">This candidate is not saved.</p>
                                     </div>
-                                    <button id="discard-candidate" class="button subtle" type="button">Discard candidate</button>
+                                    <div class="candidate-review-actions">
+                                        <button id="accept-candidate" title="Set every field to the new suggestion. Save changes writes them" class="button" type="button">Use all new values</button>
+                                        <button id="discard-candidate" class="button subtle" type="button">Discard candidate</button>
+                                    </div>
                                 </header>
                                 <div class="review-table-wrap">
                                     <table class="review-table">
@@ -484,7 +490,6 @@
                     </details>
                     <footer class="detail-footer">
                         <span id="edited-indicator" class="field-hint"></span>
-                        <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
                     </footer>
                 </aside>
             </div>

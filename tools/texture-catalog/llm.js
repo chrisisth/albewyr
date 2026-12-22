@@ -449,7 +449,7 @@ export function createLmStudioClient({ normalizeRelativePath, createJpegDataUrl,
                 messages: [
                     {
                         role: "system",
-                        content: `${settings.systemPrompt}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image; note visible blur, watermarks, low resolution, or non-texture content when relevant.`
+                        content: `${settings.systemPrompt.replaceAll("{language}", settings.outputLanguage)}\n\nOutput language: ${settings.outputLanguage}. Return only one JSON object matching the requested fields; do not include markdown or commentary. Set usefulnessScore to an integer from 1 (not useful) to 5 (highly useful). Set usefulnessReason to a concise, single-line explanation grounded in the image; note visible blur, watermarks, low resolution, or non-texture content when relevant.`
                     },
                     {
                         role: "user",
