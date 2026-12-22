@@ -199,6 +199,7 @@ Rules:
         candidateReviewStatus: document.getElementById("candidate-review-status"),
         candidateReviewRows: document.getElementById("candidate-review-rows"),
         discardCandidate: document.getElementById("discard-candidate"),
+        acceptCandidate: document.getElementById("accept-candidate"),
         editedIndicator: document.getElementById("edited-indicator"),
         saveDetail: document.getElementById("save-detail"),
         detailDebugEvents: document.getElementById("detail-debug-events"),
@@ -1094,6 +1095,8 @@ Rules:
             elements.candidateReview.hidden = !candidate;
             elements.candidateReviewRows.replaceChildren();
             elements.discardCandidate.disabled = this.saving || item.status === "running";
+            elements.acceptCandidate.disabled = elements.discardCandidate.disabled;
+            this.reviewChoices = [];
             if (!candidate) return;
 
             elements.candidateReviewStatus.textContent = `Candidate from ${candidate.model || "the selected model"} · ${candidate.analyzedAt ? new Date(candidate.analyzedAt).toLocaleString() : "analysis time unavailable"} · not saved`;
@@ -1140,6 +1143,7 @@ Rules:
                 }
                 choice.addEventListener("change", () => this.applyCandidateChoice(item, key, choice.value));
                 choiceCell.append(choice);
+                this.reviewChoices.push([key, choice]);
                 row.append(fieldCell, savedCell, candidateCell, choiceCell);
                 elements.candidateReviewRows.append(row);
             }
@@ -1182,6 +1186,15 @@ Rules:
                 controls[field].value = value ?? "";
             }
             this.markDirty();
+        },
+
+        acceptCandidate() {
+            const item = directoryCatalog.items.find((candidate) => candidate.path === this.currentPath);
+            if (!item || !item.candidate || this.saving) return;
+            for (const [key, choice] of this.reviewChoices) {
+                choice.value = "new";
+                this.applyCandidateChoice(item, key, "new");
+            }
         },
 
         discardCandidate() {
@@ -1248,6 +1261,7 @@ Rules:
             elements.saveDetail.disabled = locked || (!this.dirty && !(item && item.candidate));
             elements.reanalyzeDetail.disabled = locked || analysisQueue.running;
             elements.discardCandidate.disabled = locked || !item || !item.candidate;
+            elements.acceptCandidate.disabled = elements.discardCandidate.disabled;
             for (const remove of elements.detailTags.querySelectorAll(".tag-remove")) remove.disabled = locked;
             const normalLocked = locked || analysisQueue.running || normalGenerationQueue.running || app.exportingNormalMaps;
             for (const control of Object.values(NORMAL_PARAMETER_CONTROLS)) control.disabled = normalLocked;
@@ -3444,6 +3458,7 @@ Rules:
     elements.addDetailTag.addEventListener("click", () => detailPanel.addTag());
     elements.saveDetail.addEventListener("click", () => detailPanel.save());
     elements.discardCandidate.addEventListener("click", () => detailPanel.discardCandidate());
+    elements.acceptCandidate.addEventListener("click", () => detailPanel.acceptCandidate());
     elements.closeDetail.addEventListener("click", () => detailPanel.close());
     elements.copyFilename.addEventListener("click", async () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
