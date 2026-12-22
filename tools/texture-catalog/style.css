@@ -208,6 +208,16 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .group-normal { --group: #65C9E8; }
 .group-run { --group: #E98BC1; flex: 1 1 140px; }
 .select-all { display: inline-flex; align-items: center; gap: 5px; color: var(--text-soft); font-size: 11px; white-space: nowrap; }
+.batch-preset { display: inline-flex; align-items: center; gap: 5px; color: var(--text-soft); font-size: 11px; }
+.batch-preset select { width: 130px; min-height: 31px; padding: 4px 6px; font-size: 11px; }
+.batch-preset-settings { position: relative; color: var(--text-soft); font-size: 11px; }
+.batch-preset-settings summary, .normal-settings summary { cursor: pointer; }
+.batch-preset-settings ul { position: absolute; z-index: 10; top: 100%; left: 0; width: max-content; margin: 2px 0 0; padding: 6px 10px; list-style: none; background: var(--surface); border: 1px solid var(--inactive); border-radius: 3px; box-shadow: 0 8px 24px rgba(0, 0, 0, .8); }
+.normal-preset-status { display: block; color: var(--text-muted); font-size: 9px; overflow-wrap: anywhere; }
+.normal-preset-status.success { color: #72DCC5; }
+.normal-preset-status.warning, .normal-preset-status.error { color: var(--accent); }
+.normal-settings { margin-top: 6px; }
+.normal-settings summary { font-size: 11px; font-weight: 650; }
 .quality-scan-status { flex: 1 1 100px; min-width: 0; color: var(--text-muted); font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 .job-status { color: var(--text-muted); font-size: 11px; }
 .workspace-tools { padding: 0 0 2px; }

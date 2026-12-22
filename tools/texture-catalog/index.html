@@ -16,10 +16,10 @@
         <header class="topbar">
             <h1 class="visually-hidden">Texture Catalog</h1>
             <div class="folder-actions">
-                <button id="open-folder" class="button primary" type="button">Open folder</button>
-                <button id="restore-folder" class="button" type="button" disabled>Restore last folder</button>
+                <button id="open-folder" title="Pick the folder with your textures" class="button primary" type="button">Open folder</button>
+                <button id="restore-folder" title="Open the folder you used last time" class="button" type="button" disabled>Restore last folder</button>
                 <label class="include-folders" for="include-subfolders">
-                    <input id="include-subfolders" name="include-subfolders" type="checkbox" checked>
+                    <input id="include-subfolders" title="Also list images in subfolders" name="include-subfolders" type="checkbox" checked>
                     <span>Include subfolders</span>
                 </label>
                 <span id="folder-name" class="folder-name">No folder selected</span>
@@ -47,7 +47,7 @@
                     </div>
                 </details>
                 <details id="settings-panel" class="settings-panel tool-menu">
-                    <summary>
+                    <summary title="Prompt, language, concurrency and image size for the analysis">
                         <span>Analysis settings</span>
                     </summary>
                     <div class="settings-content">
@@ -122,7 +122,7 @@
                         </div>
                     </div>
                 </details>
-                <a class="button subtle" href="normal-loop.html">Normal-map tuning</a>
+                <a class="button subtle" href="normal-loop.html" title="Compare normal-map settings on a single image">Normal-map tuning</a>
             </div>
         </header>
 
@@ -132,33 +132,38 @@
                 <div class="job-controls" aria-label="Selection, image quality, analysis, and normal-map actions">
                     <fieldset class="action-group group-selection">
                         <legend>Selection</legend>
-                        <label class="select-all" for="select-all-shown"><input id="select-all-shown" type="checkbox" disabled><span>Select all shown</span></label>
+                        <label class="select-all" for="select-all-shown"><input id="select-all-shown" title="Select every image that matches the current search and filters" type="checkbox" disabled><span>Select all shown</span></label>
                         <output id="selected-count" class="selected-count" aria-live="polite">0 selected</output>
-                        <button id="clear-selection" class="button" type="button" disabled>Clear</button>
-                        <button id="move-selected-rejected" class="button" type="button" disabled>Move selected to _rejected</button>
-                        <button id="delete-selected" class="button danger" type="button" disabled>Delete selected</button>
+                        <button id="clear-selection" title="Deselect all images" class="button" type="button" disabled>Clear</button>
+                        <button id="move-selected-rejected" title="Move the selected files into the _rejected subfolder. Nothing is deleted" class="button" type="button" disabled>Move selected to _rejected</button>
+                        <button id="delete-selected" title="Delete the selected files for good, after a confirmation" class="button danger" type="button" disabled>Delete selected</button>
                     </fieldset>
                     <fieldset class="action-group group-quality">
                         <legend>Quality check</legend>
-                        <button id="scan-quality" class="button" type="button" disabled>Scan image quality</button>
+                        <button id="scan-quality" title="Local check for unreadable, tiny, blank, single-colour and duplicate images" class="button" type="button" disabled>Scan image quality</button>
                         <label class="select-all" for="ai-quality-check" title="After the local scan, send the flagged images to the vision model for a score"><input id="ai-quality-check" type="checkbox"><span>AI review of flagged</span></label>
                         <output id="quality-scan-status" class="quality-scan-status" aria-live="polite">Local scan not run</output>
                     </fieldset>
                     <fieldset class="action-group group-analysis">
                         <legend>AI analysis</legend>
-                        <button id="analyze-selected" class="button" type="button" disabled>Analyze selected</button>
-                        <button id="analyze-unanalyzed" class="button" type="button" disabled>Analyze all unanalyzed</button>
-                        <button id="reanalyze-all" class="button" type="button" disabled>Re-analyze all</button>
+                        <button id="analyze-selected" title="Let the vision model describe and rate the selected images" class="button" type="button" disabled>Analyze selected</button>
+                        <button id="analyze-unanalyzed" title="Analyze only images without a saved analysis" class="button" type="button" disabled>Analyze all unanalyzed</button>
+                        <button id="reanalyze-all" title="Analyze every image again. New results wait for your review" class="button" type="button" disabled>Re-analyze all</button>
                     </fieldset>
                     <fieldset class="action-group group-normal">
                         <legend>Normal maps</legend>
-                        <button id="generate-normal-selected" class="button" type="button" disabled>Generate selected</button>
-                        <button id="generate-normal-all" class="button" type="button" disabled>Generate all</button>
-                        <button id="export-selected-normal" class="button" type="button" disabled>Export selected maps (ZIP)</button>
+                            <label class="batch-preset" for="batch-preset-select"><span>Preset</span><select id="batch-preset-select" title="Parameters for Generate selected, Generate all and Start"></select></label>
+                            <details id="batch-preset-settings" class="batch-preset-settings">
+                                <summary title="Show the values of this preset">Settings</summary>
+                                <ul id="batch-preset-values"></ul>
+                            </details>
+                        <button id="generate-normal-selected" title="Create normal maps for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
+                        <button id="generate-normal-all" title="Create normal maps for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
+                        <button id="export-selected-normal" title="Download the normal maps of the selected images as one ZIP" class="button" type="button" disabled>Export selected maps (ZIP)</button>
                     </fieldset>
                     <fieldset class="action-group group-run">
                         <legend>Run</legend>
-                        <button id="job-toggle" class="button primary" type="button" disabled>Start / Resume</button>
+                        <button id="job-toggle" title="Stop the running job, or resume it. With nothing waiting, creates missing normal maps (selection, else all)" class="button primary" type="button" disabled>Start / Resume</button>
                         <output id="job-status" class="job-status" aria-live="polite">Idle</output>
                     </fieldset>
                 </div>
@@ -172,7 +177,7 @@
                         <output id="progress-label" aria-live="polite">0 / 0 · 0% · ETA —</output>
                         <output id="job-state" aria-live="polite">Idle</output>
                         <label class="bubble-toggle" for="soap-bubbles-enabled">
-                            <input id="soap-bubbles-enabled" name="soap-bubbles-enabled" type="checkbox" checked>
+                            <input id="soap-bubbles-enabled" title="Show small progress bubbles while a batch job runs" name="soap-bubbles-enabled" type="checkbox" checked>
                             <span>Soap bubbles</span>
                         </label>
                     </div>
@@ -194,7 +199,7 @@
                 </div>
                 </div>
                 <details id="event-log-panel" class="event-log-panel">
-                    <summary>
+                    <summary title="What the model and the batch jobs did">
                         <span>Analysis log</span>
                         <span id="log-count" class="summary-hint">0 highlights · 0 raw</span>
                     </summary>
@@ -217,11 +222,11 @@
                 <div class="browse-controls" aria-label="Browse and filter catalog">
                     <label class="search-field" for="gallery-search">
                         <span>Search</span>
-                        <input id="gallery-search" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
+                        <input id="gallery-search" title="Searches name, description, tags, category and material" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
                     </label>
                     <label class="filter-field" for="status-filter">
                         <span>Status</span>
-                        <select id="status-filter">
+                        <select id="status-filter" title="Show images by analysis state">
                             <option value="all">All statuses</option>
                             <option value="weak">Weak or duplicate</option>
                             <option value="pending">Pending</option>
@@ -235,11 +240,11 @@
                     </label>
                     <label class="filter-field" for="category-filter">
                         <span>Category</span>
-                        <select id="category-filter"><option value="all">All categories</option></select>
+                        <select id="category-filter" title="Show one category from the analysis"><option value="all">All categories</option></select>
                     </label>
                     <label class="filter-field" for="sort-order">
                         <span>Sort</span>
-                        <select id="sort-order">
+                        <select id="sort-order" title="Order of the images">
                             <option value="name-asc">Name A–Z</option>
                             <option value="name-desc">Name Z–A</option>
                             <option value="status">Status</option>
@@ -248,7 +253,7 @@
                     </label>
                     <label class="filter-field" for="quality-filter">
                         <span>Quality check</span>
-                        <select id="quality-filter">
+                        <select id="quality-filter" title="Show images by the result of the quality scan">
                             <option value="all">All images</option>
                             <option value="checked">Checked</option>
                             <option value="flagged">Checked: flagged</option>
@@ -258,13 +263,13 @@
                     </label>
                     <label class="filter-field" for="normal-filter">
                         <span>Normal map</span>
-                        <select id="normal-filter">
+                        <select id="normal-filter" title="Show images with or without a normal map">
                             <option value="all">All images</option>
                             <option value="with">With normal map</option>
                             <option value="without">Without normal map</option>
                         </select>
                     </label>
-                    <button id="export-csv" class="button" type="button" disabled>Export CSV</button>
+                    <button id="export-csv" title="Download the catalog as a table" class="button" type="button" disabled>Export CSV</button>
                 </div>
             </div>
             <div class="workspace-layout">
@@ -310,10 +315,10 @@
                                 </div>
                             </div>
                             <div class="detail-actions">
-                                <button id="copy-filename" class="button" type="button">Copy filename</button>
-                                <button id="reanalyze-detail" class="button" type="button">Re-analyze image</button>
-                                <button id="export-normal-map" class="button" type="button" disabled>Export normal PNG</button>
-                                <button id="delete-detail" class="button danger" type="button">Delete image</button>
+                                <button id="copy-filename" title="Copy the file name to the clipboard" class="button" type="button">Copy filename</button>
+                                <button id="reanalyze-detail" title="Let the vision model analyze this image again" class="button" type="button">Re-analyze image</button>
+                                <button id="export-normal-map" title="Download this normal map as PNG" class="button" type="button" disabled>Export normal PNG</button>
+                                <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
                         <div class="detail-edit-column">
@@ -344,61 +349,64 @@
                                     <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
                                     <span class="field-hint">Default values</span>
                                 </header>
-                                <p class="field-hint">Adjust this image’s parameters and re-render only this map.</p>
-                                <div class="normal-map-preset-controls">
                                     <label class="setting-field" for="normal-preset-select">
                                         <span>Parameter preset</span>
-                                        <select id="normal-preset-select"></select>
+                                        <select id="normal-preset-select" title="Saved parameter sets. The choice also applies to the next image you open"></select>
                                     </label>
+                                    <output class="normal-preset-status" id="normal-preset-status" aria-live="polite"></output>
+                                <div class="normal-map-tuning-actions">
+                                    <button id="render-normal-map" title="Create this image’s normal map again with the values below" class="button primary" type="button">Re-render this image</button>
+                                    <output id="normal-tuning-status" aria-live="polite"></output>
+                                </div>
+                                <details class="normal-settings">
+                                    <summary title="Change values, save or delete presets">Parameters and presets</summary>
+                                <p class="field-hint">Adjust this image’s parameters and re-render only this map.</p>
+                                <div class="normal-map-preset-controls">
                                     <label class="setting-field" for="normal-preset-name">
                                         <span>Custom preset name</span>
-                                        <input id="normal-preset-name" type="text" maxlength="60" placeholder="Name this parameter set">
+                                        <input id="normal-preset-name" title="Name under which the current values are saved" type="text" maxlength="60" placeholder="Name this parameter set">
                                     </label>
                                     <div class="normal-map-preset-actions">
-                                        <button id="save-normal-preset" class="button" type="button">Save custom preset</button>
-                                        <button id="delete-normal-preset" class="button" type="button" disabled>Delete preset</button>
-                                        <button id="export-normal-presets" class="button subtle" type="button">Export presets JSON</button>
+                                        <button id="save-normal-preset" title="Save the current values as your own preset" class="button" type="button">Save custom preset</button>
+                                        <button id="delete-normal-preset" title="Delete your selected preset. Built-in presets stay" class="button" type="button" disabled>Delete preset</button>
+                                        <button id="export-normal-presets" title="Download your own presets as a JSON file" class="button subtle" type="button">Export presets JSON</button>
                                     </div>
-                                    <output id="normal-preset-status" aria-live="polite"></output>
                                 </div>
                                 <div class="normal-map-parameters">
                                     <label class="setting-field" for="normal-overlap">
                                         <span>Overlap</span>
-                                        <select id="normal-overlap"></select>
+                                        <select id="normal-overlap" title="How much DeepBump’s tiles overlap. Larger can reduce seams and takes longer"></select>
                                     </label>
                                     <label class="setting-field" for="normal-contrast">
                                         <span>Contrast</span>
-                                        <input id="normal-contrast" type="number" step="0.05">
+                                        <input id="normal-contrast" title="Contrast of the source image before the map is computed" type="number" step="0.05">
                                     </label>
                                     <label class="setting-field" for="normal-brightness">
                                         <span>Brightness</span>
-                                        <input id="normal-brightness" type="number" step="0.05">
+                                        <input id="normal-brightness" title="Brightness of the source image before the map is computed" type="number" step="0.05">
                                     </label>
                                     <label class="setting-field" for="normal-grayscale">
                                         <span>Grayscale</span>
-                                        <input id="normal-grayscale" type="number" step="0.05">
+                                        <input id="normal-grayscale" title="How far the source is turned grey first, from 0 to 1" type="number" step="0.05">
                                     </label>
                                     <label class="setting-field" for="normal-pre-blur">
                                         <span>Pre-blur</span>
-                                        <input id="normal-pre-blur" type="number" step="0.1">
+                                        <input id="normal-pre-blur" title="Blurs the source first to suppress noise" type="number" step="0.1">
                                     </label>
                                     <label class="setting-field" for="normal-strength">
                                         <span>Normal strength</span>
-                                        <input id="normal-strength" type="number" step="0.05">
+                                        <input id="normal-strength" title="How steep the slopes in the map are" type="number" step="0.05">
                                     </label>
                                     <label class="setting-field" for="normal-blur">
                                         <span>Normal blur</span>
-                                        <input id="normal-blur" type="number" step="0.1">
+                                        <input id="normal-blur" title="Smooths the finished map" type="number" step="0.1">
                                     </label>
                                     <label class="setting-field" for="normal-detail">
                                         <span>Detail</span>
-                                        <input id="normal-detail" type="number" step="0.05">
+                                        <input id="normal-detail" title="Emphasizes fine structure" type="number" step="0.05">
                                     </label>
                                 </div>
-                                <div class="normal-map-tuning-actions">
-                                    <button id="render-normal-map" class="button primary" type="button">Re-render this image</button>
-                                    <output id="normal-tuning-status" aria-live="polite"></output>
-                                </div>
+                                </details>
                             </section>
                             <p id="detail-quality" class="detail-quality"></p>
                             <div class="detail-fields">
@@ -476,7 +484,7 @@
                     </details>
                     <footer class="detail-footer">
                         <span id="edited-indicator" class="field-hint"></span>
-                        <button id="save-detail" class="button primary" type="button">Save changes</button>
+                        <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
                     </footer>
                 </aside>
             </div>
