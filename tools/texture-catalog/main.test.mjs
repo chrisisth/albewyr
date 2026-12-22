@@ -343,6 +343,29 @@ test("the AI review scores only flagged images, keeps the score and survives a d
     assert.equal($("job-toggle").textContent, "Start / Resume");
 });
 
+test("the fields follow the chosen preset on the next image, and batch runs use their own preset", async () => {
+    const images = () => $("gallery-grid").querySelectorAll(".asset-tile-detail");
+    images()[0].click();
+    await settle();
+    $("normal-preset-select").value = "helper:Earth";
+    $("normal-preset-select").fire("change");
+    $("normal-contrast").value = "1.5";
+    images()[1].click();
+    await settle();
+    assert.equal($("normal-detail").value, "1");
+    assert.equal($("normal-contrast").value, "1");
+    await click("close-detail");
+
+    await click("generate-normal-all");
+    assert.equal(generated.at(-1).parameters.detail, 0);
+    $("batch-preset-select").value = "helper:Earth";
+    $("batch-preset-select").fire("change");
+    await click("generate-normal-all");
+    assert.equal(generated.at(-1).parameters.detail, 1);
+    assert.ok($("batch-preset-values").children.some((line) => line.textContent.endsWith(": 1")));
+    assert.ok($("completion-bubbles").children.some((bubble) => /normal maps|Normal map|Done/i.test(bubble.textContent)));
+});
+
 test("delete asks first, No keeps the file, Yes removes it and its entries", async () => {
     $("gallery-grid").children[1].querySelector(".asset-tile-detail").click();
     await settle();

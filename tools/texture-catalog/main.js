@@ -160,6 +160,9 @@ import { reviewImage } from "./ai-review.js";
         exportNormalMap: document.getElementById("export-normal-map"),
         normalTuningStatus: document.getElementById("normal-tuning-status"),
         normalPresetSelect: document.getElementById("normal-preset-select"),
+        batchPresetSelect: document.getElementById("batch-preset-select"),
+        batchPresetValues: document.getElementById("batch-preset-values"),
+        batchPresetSettings: document.getElementById("batch-preset-settings"),
         normalPresetName: document.getElementById("normal-preset-name"),
         saveNormalPreset: document.getElementById("save-normal-preset"),
         deleteNormalPreset: document.getElementById("delete-normal-preset"),
@@ -210,9 +213,11 @@ import { reviewImage } from "./ai-review.js";
         customNormalPresets = loadCustomPresets(window.localStorage);
     } catch (error) {
         elements.normalPresetStatus.textContent = "Browser storage is unavailable; custom presets cannot be loaded.";
-        elements.normalPresetStatus.className = "error";
+        elements.normalPresetStatus.className = "normal-preset-status error";
     }
     let selectedNormalPresetId = STANDARD_PRESET.id;
+    // The preset "Generate selected", "Generate all" and Start use.
+    let batchNormalPresetId = STANDARD_PRESET.id;
 
     const workspaceResizer = {
         minLibraryWidth: 250,
@@ -566,7 +571,7 @@ import { reviewImage } from "./ai-review.js";
 
     function setNormalPresetStatus(message, kind = "") {
         elements.normalPresetStatus.textContent = message;
-        elements.normalPresetStatus.className = kind;
+        elements.normalPresetStatus.className = `normal-preset-status${kind ? ` ${kind}` : ""}`;
     }
 
     function setNormalExportStatus(message, kind = "") {
@@ -1385,6 +1390,7 @@ import { reviewImage } from "./ai-review.js";
             this.normalPreviewUrl = "";
             const previousPath = this.currentPath;
             this.currentPath = "";
+            normalParametersPath = "";
             this.dirty = false;
             elements.detailPreview.removeAttribute("src");
             setStatusContent(elements.detailPreviewStatus, "", "", "detail-preview-status");
@@ -1626,12 +1632,10 @@ import { reviewImage } from "./ai-review.js";
 
     const progressBubbleView = {
         maxElements: 8,
-        maxPending: 12,
         active: false,
         intakeOpen: false,
         terminalShown: false,
         enabled: true,
-        pending: [],
         activeCount: 0,
         generation: 0,
         colorIndex: 0,
@@ -1650,7 +1654,6 @@ import { reviewImage } from "./ai-review.js";
         },
 
         clear() {
-            this.pending = [];
             this.activeCount = 0;
             this.generation += 1;
             elements.completionBubbles.replaceChildren();
@@ -1696,6 +1699,7 @@ import { reviewImage } from "./ai-review.js";
                                 : record.error ? "Probe error" : "Probe result";
                 } else {
                     label = labels[event] || "";
+                    if ((event === "saved" || event === "candidate") && analysisQueue.running) label = `${label} ${analysisQueue.settled + 1}/${analysisQueue.total}`;
                 }
             }
 
@@ -1720,13 +1724,12 @@ import { reviewImage } from "./ai-review.js";
 
         append(label, kind, accessibleLabel = label) {
             if (!this.enabled || this.reducedMotion.matches || !this.intakeOpen) return;
-            const entry = { label, kind, accessibleLabel };
+            // The newest progress matters most: a full stack drops its oldest bubble instead of holding the new one back.
             if (this.activeCount >= this.maxElements - 1) {
-                if (this.pending.length >= this.maxPending) return null;
-                this.pending.push(entry);
-                return null;
+                elements.completionBubbles.children[0]?.remove();
+                this.activeCount -= 1;
             }
-            return this.createBubble(entry);
+            return this.createBubble({ label, kind, accessibleLabel });
         },
 
         createBubble(entry, animated = true) {
@@ -1736,13 +1739,14 @@ import { reviewImage } from "./ai-review.js";
             bubble.setAttribute("aria-label", entry.accessibleLabel || entry.label);
             bubble.title = entry.accessibleLabel || entry.label;
             const divider = elements.workspaceDivider.getBoundingClientRect();
-            if (elements.workspaceDivider.hidden || divider.width <= 0 || divider.height <= 0) return null;
+            const atDivider = !elements.workspaceDivider.hidden && divider.width > 0 && divider.height > 0;
             const viewportWidth = Math.max(1, window.innerWidth || 1);
             const viewportHeight = Math.max(1, window.innerHeight || 1);
             const swayMagnitude = Math.min(12, Math.max(4, viewportWidth * 0.02));
-            const x = Math.min(viewportWidth, Math.max(0, divider.left + divider.width / 2 - 3));
-            const yMin = Math.max(0, divider.top);
-            const yMax = Math.min(viewportHeight - 64, divider.bottom - 64);
+            // Without an open detail panel there is no divider: rise along the right edge instead.
+            const x = atDivider ? Math.min(viewportWidth, Math.max(0, divider.left + divider.width / 2 - 3)) : viewportWidth - 14;
+            const yMin = atDivider ? Math.max(0, divider.top) : viewportHeight * 0.6;
+            const yMax = Math.min(viewportHeight - 64, atDivider ? divider.bottom - 64 : viewportHeight);
             if (yMax < yMin) return null;
             const y = yMin + Math.random() * (yMax - yMin);
             bubble.style.setProperty("--bubble-x", `${x}px`);
@@ -1760,8 +1764,7 @@ import { reviewImage } from "./ai-review.js";
                     if (generation !== this.generation) return;
                     bubble.remove();
                     this.activeCount = Math.max(0, this.activeCount - 1);
-                    this.spawnPending();
-                    if (!this.activeCount && !this.pending.length) {
+                    if (!this.activeCount) {
                         elements.completionBubbles.hidden = elements.completionBubbles.children.length === 0;
                     }
                 });
@@ -1771,33 +1774,26 @@ import { reviewImage } from "./ai-review.js";
             return bubble;
         },
 
-        spawnPending() {
-            while (this.enabled && !this.reducedMotion.matches && this.intakeOpen && this.activeCount < this.maxElements - 1 && this.pending.length) {
-                this.createBubble(this.pending.shift());
-            }
-        },
-
         stop() {
             this.active = false;
             this.intakeOpen = false;
-            this.pending = [];
             if (!this.enabled || this.reducedMotion.matches) return;
             elements.completionBubbles.classList.remove("is-running");
             elements.completionBubbles.classList.add("is-stopping");
         },
 
-        finish(summary) {
+        finish(summary, ownLabel = "") {
             this.stop();
             if (this.terminalShown) return;
             this.terminalShown = true;
             if (!this.enabled || this.reducedMotion.matches) return;
             const message = cleanText(summary, 160);
-            const stopped = message.startsWith("Stopped");
+            const stopped = message.startsWith("Stopped") || ownLabel.startsWith("Paused");
             const analysisCount = message.match(/(?:Stopped|Done|Finished with errors) · (\d+)\/(\d+)/);
             const probeCount = message.match(/Probe ended · (\d+)\/(\d+) variants/);
             const count = analysisCount || probeCount;
             const status = stopped ? "Paused" : probeCount ? "Probe done" : message.startsWith("Finished with errors") ? "Errors" : "Done";
-            const label = stopped && count
+            const label = ownLabel ? ownLabel : stopped && count
                 ? `Paused · ${Math.round(Number(count[1]) / Math.max(1, Number(count[2])) * 100)}%`
                 : count ? `${status} · ${count[1]}/${count[2]}` : status;
             elements.completionBubbles.classList.remove("is-running", "is-stopping", "is-paused");
@@ -1842,9 +1838,14 @@ import { reviewImage } from "./ai-review.js";
         for (const [key, control] of Object.entries(NORMAL_PARAMETER_CONTROLS)) control.value = String(parameters[key]);
     }
 
+    // Another image starts with the preset shown in the list. A refill of the same image keeps manual changes.
+    let normalParametersPath = "";
+
     function fillNormalParameters(item) {
-        const saved = validNormalMapForItem(item);
-        setNormalParameterValues(saved && saved.parameters || DEFAULT_PARAMETERS);
+        if (item.path === normalParametersPath) return;
+        normalParametersPath = item.path;
+        const preset = findNormalPreset(selectedNormalPresetId);
+        setNormalParameterValues(preset && preset.parameters);
     }
 
     function readNormalParameters(item, fallbackOverride) {
@@ -1867,12 +1868,30 @@ import { reviewImage } from "./ai-review.js";
         const options = [STANDARD_PRESET, ...helperNormalPresets, ...customNormalPresets]
             .map((preset) => new Option(preset.name, preset.id));
         elements.normalPresetSelect.replaceChildren(...options);
+        renderBatchPresetOptions();
         if (!findNormalPreset(selectedNormalPresetId)) selectedNormalPresetId = STANDARD_PRESET.id;
         elements.normalPresetSelect.value = selectedNormalPresetId;
         const own = customNormalPresets.find((preset) => preset.id === selectedNormalPresetId);
         elements.normalPresetName.value = own ? own.name : "";
         elements.saveNormalPreset.textContent = own ? "Update preset" : "Save custom preset";
         elements.deleteNormalPreset.disabled = !own;
+    }
+
+    function batchNormalParameters() {
+        const preset = findNormalPreset(batchNormalPresetId);
+        return validateParameters(preset && preset.parameters || DEFAULT_PARAMETERS).parameters;
+    }
+
+    function renderBatchPresetOptions() {
+        if (!findNormalPreset(batchNormalPresetId)) batchNormalPresetId = STANDARD_PRESET.id;
+        elements.batchPresetSelect.replaceChildren(...[STANDARD_PRESET, ...helperNormalPresets, ...customNormalPresets]
+            .map((preset) => new Option(preset.name, preset.id)));
+        elements.batchPresetSelect.value = batchNormalPresetId;
+        elements.batchPresetValues.replaceChildren(...Object.entries(batchNormalParameters()).map(([key, value]) => {
+            const line = document.createElement("li");
+            line.textContent = `${NORMAL_PARAMETER_CONTROLS[key].parentElement?.querySelector("span")?.textContent || key}: ${value}`;
+            return line;
+        }));
     }
 
     function applyNormalPreset(presetId) {
@@ -1885,7 +1904,26 @@ import { reviewImage } from "./ai-review.js";
         setNormalTuningStatus("", "");
     }
 
+    let normalRunActive = false;
+
+    function reportNormalBubbles(progress, outcome) {
+        if (progress.running && !normalRunActive) {
+            normalRunActive = true;
+            progressBubbleView.begin();
+            progressBubbleView.append(`Normal maps · ${progress.total - progress.settled} to go`, "record");
+        }
+        if (outcome && (outcome.type === "success" || outcome.type === "failure")) {
+            progressBubbleView.append(`${outcome.type === "success" ? "Normal map" : "Failed"} ${progress.settled}/${progress.total}`, "record");
+        }
+        if (!progress.running && normalRunActive) {
+            normalRunActive = false;
+            const status = progress.state === "stopped" ? "Paused" : progress.errors ? "Errors" : "Done";
+            progressBubbleView.finish(`${status} · ${progress.settled}/${progress.total} normal maps`, `${status} · ${progress.settled}/${progress.total}`);
+        }
+    }
+
     function renderNormalGenerationProgress(progress, outcome) {
+        reportNormalBubbles(progress, outcome);
         const percent = progress.total ? Math.round(progress.settled / progress.total * 100) : 0;
         elements.normalGenerationProgressFill.style.width = `${percent}%`;
         elements.normalGenerationProgressTrack.setAttribute("aria-valuenow", String(percent));
@@ -2312,7 +2350,7 @@ import { reviewImage } from "./ai-review.js";
         analysisQueue.startNew(items);
     }
 
-    function queueForNormalGeneration(items, parameters = DEFAULT_PARAMETERS) {
+    function queueForNormalGeneration(items, parameters = batchNormalParameters()) {
         if (!directoryCatalog.handle || analysisQueue.running || normalGenerationQueue.running || app.exportingNormalMaps) return;
         const supported = items.filter((item) => item.supported);
         if (!supported.length) return;
@@ -2427,11 +2465,14 @@ import { reviewImage } from "./ai-review.js";
             return;
         }
         app.scanningQuality = true;
-        setButtonBusy(elements.scanQuality, true, "Scanning local image quality");
         setQualityScanStatus(`Scanning 0 of ${items.length} images…`, "pending");
         updateActionAvailability();
         try {
+            progressBubbleView.begin();
+            progressBubbleView.append(`Quality scan · ${items.length} images`, "record");
+            const step = Math.max(1, Math.ceil(items.length / 10));
             const findings = await scanImages(items, ({ completed, total }) => {
+                if (completed < total && completed % step === 0) progressBubbleView.append(`Scan ${completed}/${total}`, "record");
                 if (completed === total || completed % 10 === 0) setQualityScanStatus(`Scanning ${completed} of ${total} images…`, "pending");
             });
             for (const item of items) {
@@ -2443,6 +2484,7 @@ import { reviewImage } from "./ai-review.js";
             const current = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
             if (current) elements.detailQuality.textContent = qualitySummary(current);
             const flagged = Object.values(findings).filter((finding) => Array.isArray(finding.flags) && finding.flags.length).length;
+            progressBubbleView.finish(`Quality scan done, ${flagged} flagged`, `Scan done · ${flagged} flagged`);
             try {
                 await directoryCatalog.saveQualityNow();
                 setQualityScanStatus(`Scanned ${items.length} images; ${flagged} flagged. Use the Quality check filter below to see them.`, "success");
@@ -2452,10 +2494,10 @@ import { reviewImage } from "./ai-review.js";
             }
             if (elements.aiQualityCheck.checked) await runAiReview(items, `Scanned ${items.length} images; ${flagged} flagged.`);
         } catch (error) {
+            progressBubbleView.finish(`Quality scan failed: ${error.message}`, "Scan failed");
             setQualityScanStatus(`Local quality scan failed: ${error.message}`, "error");
         } finally {
             app.scanningQuality = false;
-            setButtonBusy(elements.scanQuality, false);
             updateActionAvailability();
         }
     }
@@ -2507,6 +2549,7 @@ import { reviewImage } from "./ai-review.js";
                     const finding = { ...item.quality, ai: { ...review, model: settings.model, fileSize: item.fileSize, lastModified: item.lastModified } };
                     directoryCatalog.setQualityResults({ [item.path]: finding });
                     done += 1;
+                    progressBubbleView.append(`AI review ${done + failed}/${todo.length}`, "record");
                     failedInARow = 0;
                     if (done % 10 === 0) await save();
                 } catch (error) {
@@ -2531,6 +2574,7 @@ import { reviewImage } from "./ai-review.js";
             app.aiReview = null;
             const outcome = stopReason ? `stopped after an error: ${stopReason}` : run.signal.aborted ? "stopped" : "finished";
             const summary = `AI review ${outcome}: ${done} of ${todo.length} scored${failed ? `, ${failed} failed (see Analysis log)` : ""}.`;
+            progressBubbleView.terminalShown = false;
             diagnosticsStore.finishRun(summary);
             galleryView.render(directoryCatalog.items);
             const current = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
@@ -3364,7 +3408,7 @@ import { reviewImage } from "./ai-review.js";
     elements.clearSelection.addEventListener("click", () => galleryView.clearSelection());
     elements.exportCsv.addEventListener("click", exportCatalogCsv);
     // The two settings menus lie on top of the page: only one is open, and a click elsewhere or Escape closes it.
-    const toolMenus = [elements.connectionSettings, elements.settingsPanel];
+    const toolMenus = [elements.connectionSettings, elements.settingsPanel, elements.batchPresetSettings];
     document.addEventListener("click", (event) => {
         for (const menu of toolMenus) {
             if (menu.open && !menu.contains(event.target)) menu.open = false;
@@ -3415,6 +3459,10 @@ import { reviewImage } from "./ai-review.js";
         queueForNormalGeneration([item], parameters);
     });
     elements.normalPresetSelect.addEventListener("change", () => applyNormalPreset(elements.normalPresetSelect.value));
+    elements.batchPresetSelect.addEventListener("change", () => {
+        batchNormalPresetId = elements.batchPresetSelect.value;
+        renderBatchPresetOptions();
+    });
     elements.saveNormalPreset.addEventListener("click", saveNormalPreset);
     elements.deleteNormalPreset.addEventListener("click", removeNormalPreset);
     elements.exportNormalPresets.addEventListener("click", exportCustomNormalPresets);
