@@ -188,6 +188,51 @@ export async function createNormalMapZip(items, options = {}) {
     return createZipArchive(entries);
 }
 
+function slugName(text) {
+    const slug = String(text || "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 60);
+    return slug || "texture";
+}
+
+// One Godot folder per asset: game/assets/textures/<category>/<material or file name>/.
+// Two assets that would share a folder get a numbered folder name instead.
+export function godotTextureTargets(items) {
+    const usedDirectories = new Set();
+    return items.map((item) => {
+        const record = item.record || {};
+        const category = slugName(record.category || "other");
+        const material = record.material && record.material !== "unknown" ? record.material : "";
+        const preferred = slugName(material || String(item.fileName || "").replace(/\.[^.]*$/, ""));
+        let base = preferred;
+        let index = 2;
+        while (usedDirectories.has(`${category}/${base}`)) {
+            base = `${preferred}_${index}`;
+            index += 1;
+        }
+        usedDirectories.add(`${category}/${base}`);
+        return { item, base, directory: `game/assets/textures/${category}/${base}` };
+    });
+}
+
+// items: [{ fileName, record, normalUrl | null, readAlbedo: async () => PNG bytes }]
+export async function createGodotTextureZip(items, options = {}) {
+    if (!Array.isArray(items)) throw new TypeError("Godot texture exports require an array of catalog images.");
+    const entries = [];
+    for (const { item, base, directory } of godotTextureTargets(items)) {
+        entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
+        if (item.normalUrl) {
+            entries.push({ name: `${directory}/${base}_normal.png`, bytes: await fetchNormalMapPng(item.normalUrl, options) });
+        }
+    }
+    if (!entries.length) throw new Error("No images are available to export.");
+    return createZipArchive(entries);
+}
+
 export function downloadBytes(bytes, filename, mimeType = "application/octet-stream", {
     documentRef = globalThis.document,
     urlApi = globalThis.URL

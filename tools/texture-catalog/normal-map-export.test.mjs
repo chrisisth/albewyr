@@ -4,7 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./normal-map-export.js", import.meta.url), "utf8");
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const { createNormalMapZip, createZipArchive, fetchNormalMapPng, normalMapArchivePath, normalMapFilename } = await import(moduleUrl);
+const { createGodotTextureZip, createNormalMapZip, createZipArchive, fetchNormalMapPng, godotTextureTargets, normalMapArchivePath, normalMapFilename } = await import(moduleUrl);
 
 const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
 
@@ -87,4 +87,30 @@ test("PNG export validates helper origin and PNG bytes", async () => {
     await assert.rejects(fetchNormalMapPng("/normal-loop-output/run/normal.png", {
         fetchImpl: async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer })
     }), /valid PNG/);
+});
+test("Godot exports use category and material as folders, and avoid folder collisions", () => {
+    const targets = godotTextureTargets([
+        { fileName: "Bark Old.jpg", record: { category: "wood", material: "Old bark" } },
+        { fileName: "bark2.png", record: { category: "wood", material: "old bark" } },
+        { fileName: "Moss.png", record: { category: "foliage", material: "unknown" } }
+    ]);
+    assert.deepEqual(targets.map((target) => target.directory), [
+        "game/assets/textures/wood/old_bark",
+        "game/assets/textures/wood/old_bark_2",
+        "game/assets/textures/foliage/moss"
+    ]);
+});
+
+test("Godot ZIP writes albedo and normal map per asset, and the normal map only when one exists", async () => {
+    const albedo = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9]);
+    const archive = await createGodotTextureZip([
+        { fileName: "bark.png", record: { category: "wood", material: "old bark" }, normalUrl: "/normal-loop-output/n.png", readAlbedo: async () => albedo },
+        { fileName: "stone.png", record: { category: "stone" }, normalUrl: null, readAlbedo: async () => albedo }
+    ], { fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
+    const names = parseLocalZipEntries(archive).map((entry) => entry.name);
+    assert.deepEqual(names, [
+        "game/assets/textures/wood/old_bark/old_bark_albedo.png",
+        "game/assets/textures/wood/old_bark/old_bark_normal.png",
+        "game/assets/textures/stone/stone/stone_albedo.png"
+    ]);
 });

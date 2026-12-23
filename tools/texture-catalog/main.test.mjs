@@ -254,9 +254,9 @@ test("image details, re-render, presets and both exports run", async () => {
     checkbox.fire("change");
     $("gallery-grid").fire("change", { target: checkbox });
     await settle();
-    await click("export-selected-normal");
+    await click("export-godot-textures");
     await click("delete-normal-preset");
-    assert.deepEqual(downloads, ["normal-map-presets.json", "a_normal.png", "normal-maps.zip"]);
+    assert.deepEqual(downloads, ["normal-map-presets.json", "a_normal.png", "godot-textures.zip"]);
     await click("close-detail");
     assert.deepEqual(errors, []);
 });

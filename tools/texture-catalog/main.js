@@ -1,7 +1,7 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
 import { createDirectoryServices } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createNormalMapZip, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
+import { downloadBytes, createNormalMapZip, createGodotTextureZip, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
@@ -119,7 +119,7 @@ Rules:
         reanalyzeAll: document.getElementById("reanalyze-all"),
         generateNormalSelected: document.getElementById("generate-normal-selected"),
         generateNormalAll: document.getElementById("generate-normal-all"),
-        exportSelectedNormal: document.getElementById("export-selected-normal"),
+        exportGodotTextures: document.getElementById("export-godot-textures"),
         normalExportStatus: document.getElementById("normal-export-status"),
         normalGenerationStatus: document.getElementById("normal-generation-status"),
         normalGenerationProgressTrack: document.getElementById("normal-generation-progress-track"),
@@ -2329,7 +2329,6 @@ Rules:
         const canQueue = Boolean(directoryCatalog.handle) && !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
         const canChangeFolder = !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
         const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
-        const selectedNormalMaps = selected.filter((item) => validNormalMapForItem(item));
         const supported = directoryCatalog.items.filter((item) => item.supported);
         elements.openFolder.disabled = !canChangeFolder || !window.isSecureContext || typeof window.showDirectoryPicker !== "function";
         elements.restoreFolder.disabled = !canChangeFolder || !app.rememberedDirectory || elements.openFolder.disabled;
@@ -2344,7 +2343,7 @@ Rules:
         elements.reanalyzeAll.disabled = !canQueue || !supported.length;
         elements.generateNormalSelected.disabled = !canQueue || !selected.length;
         elements.generateNormalAll.disabled = !canQueue || !supported.length;
-        elements.exportSelectedNormal.disabled = app.exportingNormalMaps || !selectedNormalMaps.length;
+        elements.exportGodotTextures.disabled = app.exportingNormalMaps || !selected.length;
         elements.exportCsv.disabled = !directoryCatalog.handle || !directoryCatalog.items.length;
         const queueRunning = analysisQueue.running || normalGenerationQueue.running;
         const queueStopping = analysisQueue.state === "stopping" || normalGenerationQueue.state === "stopping";
@@ -2396,6 +2395,52 @@ Rules:
         const supported = directoryCatalog.items.filter((item) => item.supported);
         const selected = supported.filter((item) => galleryView.selectedPaths.has(item.path));
         return (selected.length ? selected : supported).filter((item) => !validNormalMapForItem(item));
+    }
+
+    async function albedoPngBytes(item) {
+        const file = await item.fileHandle.getFile();
+        if (file.size !== item.fileSize || file.lastModified !== item.lastModified) {
+            throw new Error(`${item.fileName} changed after the folder scan. Rescan the folder before exporting it.`);
+        }
+        if (/\.png$/i.test(item.fileName)) return new Uint8Array(await file.arrayBuffer());
+        const bitmap = await createImageBitmap(file);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        canvas.getContext("2d").drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const blob = await canvas.convertToBlob({ type: "image/png" });
+        return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    async function exportGodotTextures(items, button) {
+        if (app.exportingNormalMaps) return;
+        if (!items.length) {
+            setNormalExportStatus("No images are selected for this export.", "warning");
+            return;
+        }
+        app.exportingNormalMaps = true;
+        button.disabled = true;
+        setButtonBusy(button, true, "Preparing Godot ZIP");
+        setNormalExportStatus(`Preparing ${items.length} Godot texture folder(s)…`, "pending");
+        updateActionAvailability();
+        try {
+            const bytes = await createGodotTextureZip(items.map((item) => {
+                const normalMap = validNormalMapForItem(item);
+                return {
+                    fileName: item.fileName,
+                    record: item.record,
+                    normalUrl: normalMap ? normalMap.normalUrl : null,
+                    readAlbedo: () => albedoPngBytes(item)
+                };
+            }));
+            downloadBytes(bytes, "godot-textures.zip", "application/zip");
+            setNormalExportStatus(`Downloaded godot-textures.zip with ${items.length} texture folder(s).`, "success");
+        } catch (error) {
+            setNormalExportStatus(`Could not export for Godot: ${error.message || error}`, "error");
+        } finally {
+            app.exportingNormalMaps = false;
+            setButtonBusy(button, false);
+            updateActionAvailability();
+        }
     }
 
     async function exportNormalMaps(items, button, asZip) {
@@ -3407,9 +3452,9 @@ Rules:
     elements.generateNormalAll.addEventListener("click", () => {
         queueForNormalGeneration(directoryCatalog.items.filter((item) => item.supported));
     });
-    elements.exportSelectedNormal.addEventListener("click", () => {
-        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && validNormalMapForItem(item));
-        void exportNormalMaps(selected, elements.exportSelectedNormal, true);
+    elements.exportGodotTextures.addEventListener("click", () => {
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
+        void exportGodotTextures(selected, elements.exportGodotTextures);
     });
     elements.jobToggle.addEventListener("click", () => {
         if (app.aiReview) {
