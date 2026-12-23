@@ -60,9 +60,9 @@ class Element {
     matches(selector) { return selector.startsWith(".") ? this.classList.contains(selector.slice(1)) : this.tagName === selector.toUpperCase(); }
     querySelectorAll(selector) { return this.children.flatMap((child) => [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)]); }
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-    closest() { return null; }
+    closest(selector) { for (let node = this; node; node = node.parentElement) if (node.matches && node.matches(selector)) return node; return null; }
     contains() { return false; }
-    focus() {}
+    focus() { this.focused = true; }
     select() {}
     scrollIntoView() {}
     getBoundingClientRect() { return { top: 0, left: 0, width: 1200, height: 800, right: 1200, bottom: 800 }; }
@@ -300,6 +300,36 @@ test("the normal map filter separates images with and without a map", async () =
     assert.deepEqual(await choose("normal-filter", "with"), ["a.png", "b.jpg"]);
     assert.deepEqual(await choose("normal-filter", "without"), []);
     await choose("normal-filter", "all");
+});
+
+test("arrow keys move the selection and never scroll the page", async () => {
+    if (!$("detail-panel").hidden) await click("close-detail");
+    await choose("quality-filter", "all");
+    const tiles = $("gallery-grid").children;
+    assert.equal(tiles.length, 2);
+    const press = (key, target) => {
+        let prevented = false;
+        document.fire("keydown", { key, target, preventDefault() { prevented = true; } });
+        return prevented;
+    };
+    // Overview: the arrows move the focus between cards and open nothing.
+    const first = tiles[0].querySelector(".asset-tile-detail");
+    const second = tiles[1].querySelector(".asset-tile-detail");
+    assert.equal(press("ArrowDown", first), true);
+    assert.equal(second.focused, true);
+    assert.equal($("detail-panel").hidden, true);
+    // Detail view: left and right switch the open image, also with a checkbox focused.
+    first.click();
+    await settle();
+    assert.equal($("detail-panel").hidden, false);
+    $("detail-select").type = "checkbox";
+    assert.equal(press("ArrowRight", $("detail-select")), true);
+    await settle();
+    assert.match($("detail-filename").textContent, /b\.jpg/);
+    assert.equal(press("ArrowLeft", $("detail-select")), true);
+    await settle();
+    assert.match($("detail-filename").textContent, /a\.png/);
+    await click("close-detail");
 });
 
 test("select all takes the shown images and says how many selected ones are hidden", async () => {

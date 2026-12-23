@@ -946,6 +946,14 @@ Rules:
             detailPanel.open(item, true);
         },
 
+        focusCard(item) {
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === item.path);
+            const detailAction = tile && tile.querySelector(".asset-tile-detail");
+            if (!detailAction) return;
+            detailAction.focus({ preventScroll: true });
+            if (detailAction.scrollIntoView) detailAction.scrollIntoView({ block: "nearest" });
+        },
+
         focusItem(item) {
             if (!item || !item.supported) return;
             if (!detailPanel.confirmNavigation(item.path)) return;
@@ -1466,6 +1474,19 @@ Rules:
             diagnosticsStore.renderDebug(this.currentPath);
         }
     };
+
+    // How many tiles sit in one row, so that Up and Down move one row. In the detail view the list is one column.
+    function galleryColumnCount() {
+        const tiles = [...elements.galleryGrid.children];
+        if (tiles.length < 2) return 1;
+        const rowTop = tiles[0].offsetTop;
+        let count = 0;
+        for (const tile of tiles) {
+            if (tile.offsetTop !== rowTop) break;
+            count += 1;
+        }
+        return Math.max(1, count);
+    }
 
     function formatLogTimestamp(timestamp) {
         const date = new Date(timestamp);
@@ -3632,25 +3653,27 @@ Rules:
             openMenu.open = false;
             return;
         }
-        if (elements.detailPanel.hidden) return;
-        if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "s") {
+        const detailOpen = !elements.detailPanel.hidden;
+        if (detailOpen && (event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "s") {
             event.preventDefault();
             detailPanel.save();
             return;
         }
-        if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "e") {
+        if (detailOpen && (event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "e") {
             event.preventDefault();
             elements.exportGodotDetail.click();
             return;
         }
-        if (event.key === "Escape") {
+        if (detailOpen && event.key === "Escape") {
             event.preventDefault();
             detailPanel.close();
             return;
         }
-        // The divider resizes with the arrow keys when it has focus, and then leaves the image alone.
-        if (event.defaultPrevented) return;
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        // The divider resizes with the arrow keys when it has focus, and then leaves the images alone.
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const columns = galleryColumnCount();
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
+        if (!step) return;
         const target = event.target;
         // Text fields, dropdowns and sliders keep the arrow keys. Checkboxes and buttons do not use them.
         const usesArrowKeys = target && (target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable
@@ -3658,11 +3681,13 @@ Rules:
         if (usesArrowKeys) return;
         const navigable = galleryView.visibleItems.filter((item) => item.supported);
         if (!navigable.length) return;
-        const current = navigable.findIndex((item) => item.path === detailPanel.currentPath);
-        const direction = event.key === "ArrowRight" ? 1 : -1;
-        const nextIndex = current < 0 ? (direction > 0 ? 0 : navigable.length - 1) : (current + direction + navigable.length) % navigable.length;
+        const tile = target && typeof target.closest === "function" ? target.closest(".asset-tile") : null;
+        const currentPath = detailOpen ? detailPanel.currentPath : tile ? tile.dataset.path : "";
+        const current = navigable.findIndex((item) => item.path === currentPath);
+        const next = current < 0 ? (step > 0 ? 0 : navigable.length - 1) : Math.min(navigable.length - 1, Math.max(0, current + step));
         event.preventDefault();
-        galleryView.focusItem(navigable[nextIndex]);
+        if (detailOpen) galleryView.focusItem(navigable[next]);
+        else galleryView.focusCard(navigable[next]);
     });
     window.addEventListener("beforeunload", (event) => {
         const hasPendingCandidates = directoryCatalog.items.some((item) => item.candidate);
