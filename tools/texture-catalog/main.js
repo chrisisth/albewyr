@@ -1,7 +1,7 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
 import { createDirectoryServices } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createNormalMapZip, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
+import { downloadBytes, createNormalMapZip, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalMapFilename, normalizeGodotMaps, GODOT_MAP_KINDS } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
@@ -163,6 +163,14 @@ Rules:
         detailNormalPreviewStatus: document.getElementById("detail-normal-preview-status"),
         detailSelect: document.getElementById("detail-select"),
         exportGodotDetail: document.getElementById("export-godot-detail"),
+        godotOverviewAlbedo: document.getElementById("godot-overview-albedo"),
+        godotOverviewNormal: document.getElementById("godot-overview-normal"),
+        godotOverviewHeight: document.getElementById("godot-overview-height"),
+        godotOverviewAo: document.getElementById("godot-overview-ao"),
+        godotDetailAlbedo: document.getElementById("godot-detail-albedo"),
+        godotDetailNormal: document.getElementById("godot-detail-normal"),
+        godotDetailHeight: document.getElementById("godot-detail-height"),
+        godotDetailAo: document.getElementById("godot-detail-ao"),
         detailHeightPreviewFrame: document.getElementById("detail-height-preview-frame"),
         detailHeightPreview: document.getElementById("detail-height-preview"),
         detailAoPreviewFrame: document.getElementById("detail-ao-preview-frame"),
@@ -2415,6 +2423,51 @@ Rules:
         return (selected.length ? selected : supported).filter((item) => !validNormalMapForItem(item));
     }
 
+    // Both "Export to Zip" buttons share one saved choice of maps.
+    const GODOT_MAPS_KEY = "texture-catalog-godot-maps";
+    const godotMapBoxes = {
+        overview: { albedo: elements.godotOverviewAlbedo, normal: elements.godotOverviewNormal, height: elements.godotOverviewHeight, ao: elements.godotOverviewAo },
+        detail: { albedo: elements.godotDetailAlbedo, normal: elements.godotDetailNormal, height: elements.godotDetailHeight, ao: elements.godotDetailAo }
+    };
+
+    function loadGodotMapChoices() {
+        try {
+            return normalizeGodotMaps(JSON.parse(window.localStorage.getItem(GODOT_MAPS_KEY) || "null"));
+        } catch {
+            return normalizeGodotMaps(null);
+        }
+    }
+
+    function currentGodotMapChoices(set = "overview") {
+        const boxes = godotMapBoxes[set];
+        return normalizeGodotMaps(Object.fromEntries(GODOT_MAP_KINDS.map((kind) => [kind, boxes[kind].checked])));
+    }
+
+    function setGodotMapChoices(choices) {
+        for (const boxes of Object.values(godotMapBoxes)) {
+            for (const kind of GODOT_MAP_KINDS) boxes[kind].checked = choices[kind];
+        }
+    }
+
+    function saveGodotMapChoices(choices) {
+        try {
+            window.localStorage.setItem(GODOT_MAPS_KEY, JSON.stringify(choices));
+        } catch {
+            // Storage unavailable: the choice still holds until the page is reloaded.
+        }
+    }
+
+    setGodotMapChoices(loadGodotMapChoices());
+    for (const [set, boxes] of Object.entries(godotMapBoxes)) {
+        for (const box of Object.values(boxes)) {
+            box.addEventListener("change", () => {
+                const choices = currentGodotMapChoices(set);
+                setGodotMapChoices(choices);
+                saveGodotMapChoices(choices);
+            });
+        }
+    }
+
     async function albedoPngBytes(item) {
         const file = await item.fileHandle.getFile();
         if (file.size !== item.fileSize || file.lastModified !== item.lastModified) {
@@ -2451,7 +2504,7 @@ Rules:
                     aoUrl: normalMap ? normalMap.aoUrl : null,
                     readAlbedo: () => albedoPngBytes(item)
                 };
-            }));
+            }), { maps: currentGodotMapChoices() });
             downloadBytes(bytes, filename, "application/zip");
             setNormalExportStatus(`Downloaded ${filename} with ${items.length} texture folder(s).`, "success");
         } catch (error) {

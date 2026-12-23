@@ -220,18 +220,28 @@ export function godotTextureTargets(items) {
 }
 
 // items: [{ fileName, record, normalUrl | null, heightUrl | null, aoUrl | null, readAlbedo: async () => PNG bytes }]
+export const GODOT_MAP_KINDS = ["albedo", "normal", "height", "ao"];
+
+// Missing or invalid choices count as "on", so an unset choice exports every map.
+export function normalizeGodotMaps(value) {
+    const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    return Object.fromEntries(GODOT_MAP_KINDS.map((kind) => [kind, typeof source[kind] === "boolean" ? source[kind] : true]));
+}
+
 export async function createGodotTextureZip(items, options = {}) {
     if (!Array.isArray(items)) throw new TypeError("Godot texture exports require an array of catalog images.");
+    const maps = normalizeGodotMaps(options.maps);
+    if (!Object.values(maps).some(Boolean)) throw new TypeError("Select at least one map to export.");
     const entries = [];
     for (const { item, base, directory } of godotTextureTargets(items)) {
-        entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
-        if (item.normalUrl) {
+        if (maps.albedo) entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
+        if (maps.normal && item.normalUrl) {
             entries.push({ name: `${directory}/${base}_normal.png`, bytes: await fetchNormalMapPng(item.normalUrl, options) });
         }
-        if (item.heightUrl) {
+        if (maps.height && item.heightUrl) {
             entries.push({ name: `${directory}/${base}_height.png`, bytes: await fetchNormalMapPng(item.heightUrl, options) });
         }
-        if (item.aoUrl) {
+        if (maps.ao && item.aoUrl) {
             entries.push({ name: `${directory}/${base}_ao.png`, bytes: await fetchNormalMapPng(item.aoUrl, options) });
         }
     }

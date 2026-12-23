@@ -159,7 +159,17 @@
                             </details>
                         <button id="generate-normal-selected" title="Create normal maps for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
                         <button id="generate-normal-all" title="Create normal maps for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
-                        <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP: albedo and normal map per asset" class="button" type="button" disabled>Export for Godot (ZIP)</button>
+                        <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP" class="button" type="button" disabled>Export to Zip</button>
+                        <details class="godot-map-options">
+                            <summary title="Choose which maps go into the ZIP. Your choice is remembered">Maps</summary>
+                            <fieldset class="godot-map-choices">
+                                <legend class="visually-hidden">Maps to export</legend>
+                                <label><input id="godot-overview-albedo" type="checkbox"> Albedo</label>
+                                <label><input id="godot-overview-normal" type="checkbox"> Normal</label>
+                                <label><input id="godot-overview-height" type="checkbox"> Height</label>
+                                <label><input id="godot-overview-ao" type="checkbox"> AO</label>
+                            </fieldset>
+                        </details>
                     </fieldset>
                     <fieldset class="action-group group-run">
                         <legend>Run</legend>
@@ -297,11 +307,21 @@
                         </div>
                         <div class="detail-header-actions">
                             <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
-                            <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset" class="button" type="button" disabled>Export to Godot</button>
+                            <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset" class="button" type="button" disabled>Export to Zip</button>
+                            <details class="godot-map-options">
+                                <summary title="Choose which maps go into the ZIP. Your choice is remembered">Maps</summary>
+                                <fieldset class="godot-map-choices">
+                                    <legend class="visually-hidden">Maps to export</legend>
+                                    <label><input id="godot-detail-albedo" type="checkbox"> Albedo</label>
+                                    <label><input id="godot-detail-normal" type="checkbox"> Normal</label>
+                                    <label><input id="godot-detail-height" type="checkbox"> Height</label>
+                                    <label><input id="godot-detail-ao" type="checkbox"> AO</label>
+                                </fieldset>
+                            </details>
                             <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
                         </div>
                     </header>
-                    <div class="detail-body">
+                    <div class="detail-layout">
                         <section class="detail-preview-column" aria-label="Source and generated normal-map previews">
                             <div class="detail-preview-stack">
                                 <div class="detail-preview-block">
@@ -338,6 +358,7 @@
                                 <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
+                        <div class="detail-body">
                         <div class="detail-edit-column">
                             <section id="candidate-review" class="candidate-review" aria-labelledby="candidate-review-heading" hidden>
                                 <header class="candidate-review-header">
@@ -364,11 +385,11 @@
                                     </table>
                                 </div>
                             </section>
+                            <header class="normal-map-tuning-header">
+                                <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
+                                <span class="field-hint">Default values</span>
+                            </header>
                             <section class="normal-map-tuning" aria-labelledby="normal-map-tuning-heading">
-                                <header class="normal-map-tuning-header">
-                                    <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
-                                    <span class="field-hint">Default values</span>
-                                </header>
                                     <label class="setting-field" for="normal-preset-select">
                                         <span>Parameter preset</span>
                                         <select id="normal-preset-select" title="Saved parameter sets. The choice also applies to the next image you open"></select>
@@ -495,6 +516,7 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
                     </div>
                     <details id="detail-debug" class="detail-debug">
                         <summary>Debug history</summary>

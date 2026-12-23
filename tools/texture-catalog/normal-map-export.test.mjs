@@ -4,7 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./normal-map-export.js", import.meta.url), "utf8");
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const { createGodotTextureZip, createNormalMapZip, createZipArchive, fetchNormalMapPng, godotTextureTargets, normalMapArchivePath, normalMapFilename } = await import(moduleUrl);
+const { createGodotTextureZip, createNormalMapZip, createZipArchive, fetchNormalMapPng, godotTextureTargets, normalMapArchivePath, normalMapFilename, normalizeGodotMaps } = await import(moduleUrl);
 
 const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
 
@@ -127,4 +127,17 @@ test("Godot ZIP adds the height and AO maps when the catalog has them", async ()
         "game/assets/textures/wood/old_bark/old_bark_height.png",
         "game/assets/textures/wood/old_bark/old_bark_ao.png"
     ]);
+});
+
+test("Godot ZIP keeps only the chosen maps, and an empty choice is refused", async () => {
+    const albedo = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9]);
+    const item = { fileName: "bark.png", record: { category: "wood", material: "old bark" }, normalUrl: "/normal-loop-output/n.png", heightUrl: "/normal-loop-output/h.png", aoUrl: "/normal-loop-output/a.png", readAlbedo: async () => albedo };
+    const archive = await createGodotTextureZip([item], { maps: { albedo: false, normal: true, height: false, ao: true }, fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
+    assert.deepEqual(parseLocalZipEntries(archive).map((entry) => entry.name), [
+        "game/assets/textures/wood/old_bark/old_bark_normal.png",
+        "game/assets/textures/wood/old_bark/old_bark_ao.png"
+    ]);
+    assert.deepEqual(normalizeGodotMaps(undefined), { albedo: true, normal: true, height: true, ao: true });
+    assert.deepEqual(normalizeGodotMaps({ albedo: false, normal: "yes" }), { albedo: false, normal: true, height: true, ao: true });
+    await assert.rejects(createGodotTextureZip([item], { maps: { albedo: false, normal: false, height: false, ao: false } }), /Select at least one map/);
 });
