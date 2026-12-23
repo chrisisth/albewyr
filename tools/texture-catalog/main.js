@@ -1,7 +1,7 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
 import { createDirectoryServices } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createNormalMapZip, createGodotTextureZip, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
+import { downloadBytes, createNormalMapZip, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
@@ -162,6 +162,7 @@ Rules:
         detailNormalPreview: document.getElementById("detail-normal-preview"),
         detailNormalPreviewStatus: document.getElementById("detail-normal-preview-status"),
         detailSelect: document.getElementById("detail-select"),
+        exportGodotDetail: document.getElementById("export-godot-detail"),
         detailHeightPreviewFrame: document.getElementById("detail-height-preview-frame"),
         detailHeightPreview: document.getElementById("detail-height-preview"),
         detailAoPreviewFrame: document.getElementById("detail-ao-preview-frame"),
@@ -2359,6 +2360,8 @@ Rules:
         elements.generateNormalSelected.disabled = !canQueue || !selected.length;
         elements.generateNormalAll.disabled = !canQueue || !supported.length;
         elements.exportGodotTextures.disabled = app.exportingNormalMaps || !selected.length;
+        const openItem = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+        elements.exportGodotDetail.disabled = app.exportingNormalMaps || !openItem || !openItem.supported;
         elements.exportCsv.disabled = !directoryCatalog.handle || !directoryCatalog.items.length;
         const queueRunning = analysisQueue.running || normalGenerationQueue.running;
         const queueStopping = analysisQueue.state === "stopping" || normalGenerationQueue.state === "stopping";
@@ -2426,7 +2429,7 @@ Rules:
         return new Uint8Array(await blob.arrayBuffer());
     }
 
-    async function exportGodotTextures(items, button) {
+    async function exportGodotTextures(items, button, filename = "godot-textures.zip") {
         if (app.exportingNormalMaps) return;
         if (!items.length) {
             setNormalExportStatus("No images are selected for this export.", "warning");
@@ -2449,8 +2452,8 @@ Rules:
                     readAlbedo: () => albedoPngBytes(item)
                 };
             }));
-            downloadBytes(bytes, "godot-textures.zip", "application/zip");
-            setNormalExportStatus(`Downloaded godot-textures.zip with ${items.length} texture folder(s).`, "success");
+            downloadBytes(bytes, filename, "application/zip");
+            setNormalExportStatus(`Downloaded ${filename} with ${items.length} texture folder(s).`, "success");
         } catch (error) {
             setNormalExportStatus(`Could not export for Godot: ${error.message || error}`, "error");
         } finally {
@@ -3468,6 +3471,12 @@ Rules:
     });
     elements.generateNormalAll.addEventListener("click", () => {
         queueForNormalGeneration(directoryCatalog.items.filter((item) => item.supported));
+    });
+    elements.exportGodotDetail.addEventListener("click", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
+        if (!item) return;
+        const [target] = godotTextureTargets([item]);
+        void exportGodotTextures([item], elements.exportGodotDetail, `${target.base}.zip`);
     });
     elements.exportGodotTextures.addEventListener("click", () => {
         const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);

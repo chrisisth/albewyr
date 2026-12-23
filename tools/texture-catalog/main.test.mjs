@@ -257,6 +257,8 @@ test("image details, re-render, presets and both exports run", async () => {
     await click("export-godot-textures");
     await click("delete-normal-preset");
     assert.deepEqual(downloads, ["normal-map-presets.json", "a_normal.png", "godot-textures.zip"]);
+    await click("export-godot-detail");
+    assert.equal(downloads.at(-1), "a.zip");
     await click("close-detail");
     assert.deepEqual(errors, []);
 });
