@@ -161,6 +161,11 @@ Rules:
         detailNormalPreviewFrame: document.getElementById("detail-normal-preview-frame"),
         detailNormalPreview: document.getElementById("detail-normal-preview"),
         detailNormalPreviewStatus: document.getElementById("detail-normal-preview-status"),
+        detailSelect: document.getElementById("detail-select"),
+        detailHeightPreviewFrame: document.getElementById("detail-height-preview-frame"),
+        detailHeightPreview: document.getElementById("detail-height-preview"),
+        detailAoPreviewFrame: document.getElementById("detail-ao-preview-frame"),
+        detailAoPreview: document.getElementById("detail-ao-preview"),
         closeDetail: document.getElementById("close-detail"),
         copyFilename: document.getElementById("copy-filename"),
         reanalyzeDetail: document.getElementById("reanalyze-detail"),
@@ -566,6 +571,8 @@ Rules:
         directoryCatalog.setNormalMap(item, {
             runId: generated.runId || request.runId,
             normalUrl: generated.normalUrl,
+            heightUrl: generated.heightUrl,
+            aoUrl: generated.aoUrl,
             generatedAt: generated.createdAt || new Date().toISOString(),
             parameters: generated.parameters,
             fileSize: sourceFile.size,
@@ -619,6 +626,7 @@ Rules:
         observer: null,
         objectUrls: new Set(),
         selectedPath: "",
+        openedPath: "",
         selectedPaths: new Set(),
         lastAnchorPath: "",
         visibleItems: [],
@@ -734,6 +742,7 @@ Rules:
 
         createTile(item) {
             const tile = document.createElement("div");
+            tile.classList.toggle("is-opened", item.path === this.openedPath);
             tile.className = `asset-tile${item.supported ? "" : " unsupported"}`;
             if (item.status === "running") tile.classList.add("is-running");
             tile.dataset.path = item.path;
@@ -750,7 +759,6 @@ Rules:
             const preview = document.createElement("span");
             preview.className = "tile-preview";
             if (item.supported) {
-                const normalMap = validNormalMapForItem(item);
                 const sourcePane = document.createElement("span");
                 sourcePane.className = "tile-preview-pane tile-preview-source";
                 const image = document.createElement("img");
@@ -765,30 +773,6 @@ Rules:
                 sourceLabel.textContent = "Source";
                 sourcePane.append(image, message, sourceLabel);
                 preview.append(sourcePane);
-                if (normalMap) {
-                    preview.classList.add("has-normal-map");
-                    const normalPane = document.createElement("span");
-                    normalPane.className = "tile-preview-pane tile-preview-normal";
-                    const normalImage = document.createElement("img");
-                    normalImage.className = "tile-image tile-normal-image";
-                    normalImage.alt = `Normal map preview for ${item.fileName}`;
-                    normalImage.loading = "lazy";
-                    normalImage.decoding = "async";
-                    normalImage.addEventListener("error", () => {
-                        if (!normalImage.isConnected) return;
-                        normalImage.hidden = true;
-                        const message = document.createElement("span");
-                        message.className = "thumbnail-message preview-unavailable";
-                        message.textContent = "Normal map unavailable";
-                        normalPane.append(message);
-                    }, { once: true });
-                    const normalLabel = document.createElement("span");
-                    normalLabel.className = "tile-preview-label";
-                    normalLabel.textContent = "Normal";
-                    normalImage.src = normalMap.normalUrl;
-                    normalPane.append(normalImage, normalLabel);
-                    preview.append(normalPane);
-                }
             } else {
                 const message = document.createElement("span");
                 message.className = "thumbnail-message unsupported-message";
@@ -866,7 +850,18 @@ Rules:
             return tile;
         },
 
+        setOpened(path, { scroll = false } = {}) {
+            this.openedPath = path;
+            for (const other of elements.galleryGrid.querySelectorAll(".asset-tile")) {
+                other.classList.toggle("is-opened", other.dataset.path === path);
+            }
+            if (!scroll) return;
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === path);
+            if (tile && tile.scrollIntoView) tile.scrollIntoView({ block: "start" });
+        },
+
         updateSelections() {
+            elements.detailSelect.checked = Boolean(detailPanel.currentPath) && this.selectedPaths.has(detailPanel.currentPath);
             for (const other of elements.galleryGrid.querySelectorAll(".asset-tile")) {
                 const checkbox = other.querySelector(".asset-tile-checkbox");
                 const selected = Boolean(checkbox && this.selectedPaths.has(other.dataset.path));
@@ -958,10 +953,6 @@ Rules:
                 if (elements.normalFilter.value === "with" && validNormalMapForItem(item)) this.scheduleRender();
                 return;
             }
-            const normalMap = validNormalMapForItem(item);
-            const normalImage = tile.querySelector(".tile-normal-image");
-            if (Boolean(normalMap) !== Boolean(normalImage)
-                || normalImage && normalImage.getAttribute("src") !== normalMap.normalUrl) this.scheduleRender();
             tile.classList.toggle("is-running", item.status === "running");
             const status = tile.querySelector(".tile-status");
             const effectiveStatus = effectiveTileStatus(item);
@@ -1056,6 +1047,8 @@ Rules:
             if (this.saving || (!discardConfirmed && !this.confirmNavigation(item.path))) return false;
             this.currentPath = item.path;
             this.dirty = false;
+            galleryView.setOpened(item.path, { scroll: true });
+            this.syncSelectCheckbox(item);
             setNormalTuningStatus("", "");
             elements.detailPanel.hidden = false;
             elements.workspaceLayout.classList.add("with-detail");
@@ -1067,6 +1060,11 @@ Rules:
             this.renderDebug();
             updateActionAvailability();
             return true;
+        },
+
+        syncSelectCheckbox(item) {
+            elements.detailSelect.disabled = !item.supported;
+            elements.detailSelect.checked = item.supported && galleryView.selectedPaths.has(item.path);
         },
 
         fill(item) {
@@ -1319,7 +1317,24 @@ Rules:
             }
         },
 
+        loadDerivedPreviews(item) {
+            const normalMap = validNormalMapForItem(item);
+            for (const [frame, image, url, label] of [
+                [elements.detailHeightPreviewFrame, elements.detailHeightPreview, normalMap && normalMap.heightUrl, "Height map"],
+                [elements.detailAoPreviewFrame, elements.detailAoPreview, normalMap && normalMap.aoUrl, "Ambient occlusion"]
+            ]) {
+                frame.hidden = !url;
+                if (url) {
+                    if (image.getAttribute("src") !== url) image.src = url;
+                    image.alt = `${label} for ${item.fileName}`;
+                } else {
+                    image.removeAttribute("src");
+                }
+            }
+        },
+
         loadNormalPreview(item) {
+            this.loadDerivedPreviews(item);
             const normalMap = validNormalMapForItem(item);
             if (!normalMap) {
                 this.normalPreviewRequest += 1;
@@ -2429,6 +2444,8 @@ Rules:
                     fileName: item.fileName,
                     record: item.record,
                     normalUrl: normalMap ? normalMap.normalUrl : null,
+                    heightUrl: normalMap ? normalMap.heightUrl : null,
+                    aoUrl: normalMap ? normalMap.aoUrl : null,
                     readAlbedo: () => albedoPngBytes(item)
                 };
             }));
@@ -3505,6 +3522,10 @@ Rules:
     elements.discardCandidate.addEventListener("click", () => detailPanel.discardCandidate());
     elements.acceptCandidate.addEventListener("click", () => detailPanel.acceptCandidate());
     elements.closeDetail.addEventListener("click", () => detailPanel.close());
+    elements.detailSelect.addEventListener("change", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
+        if (item) galleryView.setItemSelected(item, elements.detailSelect.checked);
+    });
     elements.copyFilename.addEventListener("click", async () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
         if (!item) return;

@@ -277,6 +277,8 @@ export function createDirectoryServices({ normalizeRelativePath, cleanText, plai
             record.normalMap = {
                 runId: normalMap.runId,
                 normalUrl: normalMap.normalUrl,
+                ...(typeof normalMap.heightUrl === "string" && normalMap.heightUrl.trim() ? { heightUrl: normalMap.heightUrl } : {}),
+                ...(typeof normalMap.aoUrl === "string" && normalMap.aoUrl.trim() ? { aoUrl: normalMap.aoUrl } : {}),
                 generatedAt: normalMap.generatedAt,
                 parameters: { ...normalMap.parameters },
                 fileSize: normalMap.fileSize,

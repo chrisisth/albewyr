@@ -114,3 +114,17 @@ test("Godot ZIP writes albedo and normal map per asset, and the normal map only 
         "game/assets/textures/stone/stone/stone_albedo.png"
     ]);
 });
+
+test("Godot ZIP adds the height and AO maps when the catalog has them", async () => {
+    const albedo = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9]);
+    const archive = await createGodotTextureZip([
+        { fileName: "bark.png", record: { category: "wood", material: "old bark" }, normalUrl: "/normal-loop-output/n.png", heightUrl: "/normal-loop-output/h.png", aoUrl: "/normal-loop-output/a.png", readAlbedo: async () => albedo }
+    ], { fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
+    const names = parseLocalZipEntries(archive).map((entry) => entry.name);
+    assert.deepEqual(names, [
+        "game/assets/textures/wood/old_bark/old_bark_albedo.png",
+        "game/assets/textures/wood/old_bark/old_bark_normal.png",
+        "game/assets/textures/wood/old_bark/old_bark_height.png",
+        "game/assets/textures/wood/old_bark/old_bark_ao.png"
+    ]);
+});

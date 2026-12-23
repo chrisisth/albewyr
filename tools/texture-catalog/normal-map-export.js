@@ -219,7 +219,7 @@ export function godotTextureTargets(items) {
     });
 }
 
-// items: [{ fileName, record, normalUrl | null, readAlbedo: async () => PNG bytes }]
+// items: [{ fileName, record, normalUrl | null, heightUrl | null, aoUrl | null, readAlbedo: async () => PNG bytes }]
 export async function createGodotTextureZip(items, options = {}) {
     if (!Array.isArray(items)) throw new TypeError("Godot texture exports require an array of catalog images.");
     const entries = [];
@@ -227,6 +227,12 @@ export async function createGodotTextureZip(items, options = {}) {
         entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
         if (item.normalUrl) {
             entries.push({ name: `${directory}/${base}_normal.png`, bytes: await fetchNormalMapPng(item.normalUrl, options) });
+        }
+        if (item.heightUrl) {
+            entries.push({ name: `${directory}/${base}_height.png`, bytes: await fetchNormalMapPng(item.heightUrl, options) });
+        }
+        if (item.aoUrl) {
+            entries.push({ name: `${directory}/${base}_ao.png`, bytes: await fetchNormalMapPng(item.aoUrl, options) });
         }
     }
     if (!entries.length) throw new Error("No images are available to export.");

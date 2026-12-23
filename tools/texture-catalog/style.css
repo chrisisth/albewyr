@@ -240,6 +240,7 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .asset-tile { position: relative; min-width: 0; overflow: hidden; background: linear-gradient(180deg, rgba(245, 239, 232, .055), transparent 28%), var(--surface); border: 1px solid rgba(90, 85, 80, .72); border-radius: 3px; box-shadow: inset 0 1px 0 rgba(245, 239, 232, .05), 0 2px 0 var(--canvas); }
 .asset-tile:hover, .asset-tile.is-selected { border-color: var(--text-muted); }
 .asset-tile.is-selected { box-shadow: inset 0 0 0 1px var(--accent-dark), 0 2px 0 var(--canvas); }
+.asset-tile.is-opened { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .asset-tile-detail { display: grid; width: 100%; min-width: 0; overflow: hidden; padding: 0; color: var(--text); text-align: left; background: transparent; border: 0; border-radius: inherit; box-shadow: none; }
 .asset-tile-detail:hover:not(:disabled) { background: rgba(245, 239, 232, .035); }
 .asset-tile-detail:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--text); outline-offset: -3px; }
