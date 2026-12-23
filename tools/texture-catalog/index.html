@@ -306,8 +306,7 @@
                             <label class="detail-select-label" for="detail-select"><input id="detail-select" type="checkbox" disabled> Select this image</label>
                         </div>
                         <div class="detail-header-actions">
-                            <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
-                            <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset" class="button" type="button" disabled>Export to Zip</button>
+                            <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset (Ctrl+E)" class="button" type="button" disabled>Export to Zip</button>
                             <details class="godot-map-options">
                                 <summary title="Choose which maps go into the ZIP. Your choice is remembered">Maps</summary>
                                 <fieldset class="godot-map-choices">
@@ -318,7 +317,10 @@
                                     <label><input id="godot-detail-ao" type="checkbox"> AO</label>
                                 </fieldset>
                             </details>
-                            <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                            <div class="detail-save-close">
+                                <button id="save-detail" title="Save your edits to catalog.json (Ctrl+S)" class="button primary" type="button">Save changes</button>
+                                <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                            </div>
                         </div>
                     </header>
                     <div class="detail-layout">

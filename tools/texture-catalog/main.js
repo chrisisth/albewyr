@@ -3638,6 +3638,11 @@ Rules:
             detailPanel.save();
             return;
         }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "e") {
+            event.preventDefault();
+            elements.exportGodotDetail.click();
+            return;
+        }
         if (event.key === "Escape") {
             event.preventDefault();
             detailPanel.close();
