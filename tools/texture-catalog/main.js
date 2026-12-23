@@ -3648,9 +3648,14 @@ Rules:
             detailPanel.close();
             return;
         }
-        const target = event.target;
-        if (["INPUT", "TEXTAREA", "SELECT"].includes(target && target.tagName)) return;
+        // The divider resizes with the arrow keys when it has focus, and then leaves the image alone.
+        if (event.defaultPrevented) return;
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const target = event.target;
+        // Text fields, dropdowns and sliders keep the arrow keys. Checkboxes and buttons do not use them.
+        const usesArrowKeys = target && (target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable
+            || (target.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "color"].includes(target.type)));
+        if (usesArrowKeys) return;
         const navigable = galleryView.visibleItems.filter((item) => item.supported);
         if (!navigable.length) return;
         const current = navigable.findIndex((item) => item.path === detailPanel.currentPath);
