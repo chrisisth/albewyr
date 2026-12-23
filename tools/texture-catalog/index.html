@@ -159,17 +159,19 @@
                             </details>
                         <button id="generate-normal-selected" title="Create normal maps for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
                         <button id="generate-normal-all" title="Create normal maps for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
-                        <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP" class="button" type="button" disabled>Export to Zip</button>
-                        <details class="godot-map-options">
-                            <summary title="Choose which maps go into the ZIP. Your choice is remembered">Maps</summary>
-                            <fieldset class="godot-map-choices">
+                        <div class="split-export">
+                            <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP" class="button" type="button" disabled>Export to Zip</button>
+                            <details class="godot-map-options">
+                                <summary class="split-arrow" title="Choose which maps go into the ZIP. Your choice is remembered" aria-label="Choose maps to export">&#9662;</summary>
+                                <fieldset class="godot-map-choices">
                                 <legend class="visually-hidden">Maps to export</legend>
                                 <label><input id="godot-overview-albedo" type="checkbox"> Albedo</label>
                                 <label><input id="godot-overview-normal" type="checkbox"> Normal</label>
                                 <label><input id="godot-overview-height" type="checkbox"> Height</label>
                                 <label><input id="godot-overview-ao" type="checkbox"> AO</label>
                             </fieldset>
-                        </details>
+                            </details>
+                        </div>
                     </fieldset>
                     <fieldset class="action-group group-run">
                         <legend>Run</legend>
@@ -307,17 +309,19 @@
                             <label class="detail-select-label" for="detail-select"><input id="detail-select" type="checkbox" disabled> Select this image</label>
                         </div>
                         <div class="detail-header-actions">
-                            <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset (Ctrl+E)" class="button" type="button" disabled>Export to Zip</button>
-                            <details class="godot-map-options">
-                                <summary title="Choose which maps go into the ZIP. Your choice is remembered">Maps</summary>
-                                <fieldset class="godot-map-choices">
+                            <div class="split-export">
+                                <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset (Ctrl+E)" class="button" type="button" disabled>Export to Zip</button>
+                                <details class="godot-map-options">
+                                    <summary class="split-arrow" title="Choose which maps go into the ZIP. Your choice is remembered" aria-label="Choose maps to export">&#9662;</summary>
+                                    <fieldset class="godot-map-choices">
                                     <legend class="visually-hidden">Maps to export</legend>
                                     <label><input id="godot-detail-albedo" type="checkbox"> Albedo</label>
                                     <label><input id="godot-detail-normal" type="checkbox"> Normal</label>
                                     <label><input id="godot-detail-height" type="checkbox"> Height</label>
                                     <label><input id="godot-detail-ao" type="checkbox"> AO</label>
                                 </fieldset>
-                            </details>
+                                </details>
+                            </div>
                             <div class="detail-save-close">
                                 <button id="save-detail" title="Save your edits to catalog.json (Ctrl+S)" class="button primary" type="button">Save changes</button>
                                 <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>

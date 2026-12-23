@@ -289,10 +289,13 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .detail-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding-top: 10px; }
 .detail-preview-column { flex: 1 1 260px; }
 .detail-body { flex: 2 1 340px; min-width: 0; }
-.godot-map-options { position: relative; align-self: center; }
+.split-export { position: relative; display: inline-flex; align-items: stretch; align-self: center; }
+.split-export > .button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.godot-map-options { position: relative; display: flex; }
 .detail-save-close { display: flex; gap: 2px; }
 .shortcut-hint { margin: 2px 0 0; color: var(--text-muted); font-size: 9px; letter-spacing: .02em; }
-.godot-map-options > summary { cursor: pointer; font-size: 10px; padding: 4px 7px; border: 1px solid rgba(90, 85, 80, .72); border-radius: 3px; }
+.godot-map-options > summary { list-style: none; cursor: pointer; font-size: 10px; padding: 4px 8px; border: 1px solid rgba(90, 85, 80, .72); border-left: 0; border-radius: 0 3px 3px 0; display: flex; align-items: center; }
+.godot-map-options > summary::-webkit-details-marker { display: none; }
 .godot-map-choices { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); display: grid; gap: 4px; min-width: 120px; margin: 0; padding: 8px; background: var(--surface); border: 1px solid rgba(90, 85, 80, .72); }
 .godot-map-choices label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .detail-preview-column, .detail-edit-column { min-width: 0; }
