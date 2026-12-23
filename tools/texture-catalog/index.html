@@ -159,7 +159,19 @@
                             </details>
                         <button id="generate-normal-selected" title="Create normal maps for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
                         <button id="generate-normal-all" title="Create normal maps for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
-                        <button id="export-selected-normal" title="Download the normal maps of the selected images as one ZIP" class="button" type="button" disabled>Export selected maps (ZIP)</button>
+                        <div class="split-export">
+                            <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP" class="button" type="button" disabled>Export to Zip</button>
+                            <details class="godot-map-options">
+                                <summary class="split-arrow" title="Choose which maps go into the ZIP. Your choice is remembered" aria-label="Choose maps to export">&#9662;</summary>
+                                <fieldset class="godot-map-choices">
+                                <legend class="visually-hidden">Maps to export</legend>
+                                <label><input id="godot-overview-albedo" type="checkbox"> Albedo</label>
+                                <label><input id="godot-overview-normal" type="checkbox"> Normal</label>
+                                <label><input id="godot-overview-height" type="checkbox"> Height</label>
+                                <label><input id="godot-overview-ao" type="checkbox"> AO</label>
+                            </fieldset>
+                            </details>
+                        </div>
                     </fieldset>
                     <fieldset class="action-group group-run">
                         <legend>Run</legend>
@@ -293,13 +305,30 @@
                             <p class="eyebrow">Selected asset</p>
                             <h2 id="detail-heading">Image details</h2>
                             <p id="detail-filename" class="detail-filename"></p>
+                            <p class="shortcut-hint">Ctrl+S Save · Ctrl+E Export to Zip · Arrow keys move between images · Enter opens · Esc Close</p>
+                            <label class="detail-select-label" for="detail-select"><input id="detail-select" type="checkbox" disabled> Select this image</label>
                         </div>
                         <div class="detail-header-actions">
-                            <button id="save-detail" title="Save your edits to catalog.json" class="button primary" type="button">Save changes</button>
-                            <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                            <div class="split-export">
+                                <button id="export-godot-detail" title="Download this image as a Godot texture folder in a ZIP named after the asset (Ctrl+E)" class="button" type="button" disabled>Export to Zip</button>
+                                <details class="godot-map-options">
+                                    <summary class="split-arrow" title="Choose which maps go into the ZIP. Your choice is remembered" aria-label="Choose maps to export">&#9662;</summary>
+                                    <fieldset class="godot-map-choices">
+                                    <legend class="visually-hidden">Maps to export</legend>
+                                    <label><input id="godot-detail-albedo" type="checkbox"> Albedo</label>
+                                    <label><input id="godot-detail-normal" type="checkbox"> Normal</label>
+                                    <label><input id="godot-detail-height" type="checkbox"> Height</label>
+                                    <label><input id="godot-detail-ao" type="checkbox"> AO</label>
+                                </fieldset>
+                                </details>
+                            </div>
+                            <div class="detail-save-close">
+                                <button id="save-detail" title="Save your edits to catalog.json (Ctrl+S)" class="button primary" type="button">Save changes</button>
+                                <button id="close-detail" class="button subtle" type="button" aria-label="Close details">Close</button>
+                            </div>
                         </div>
                     </header>
-                    <div class="detail-body">
+                    <div class="detail-layout">
                         <section class="detail-preview-column" aria-label="Source and generated normal-map previews">
                             <div class="detail-preview-stack">
                                 <div class="detail-preview-block">
@@ -316,6 +345,18 @@
                                         <output id="detail-normal-preview-status" class="detail-preview-status" role="status" aria-live="polite" hidden></output>
                                     </div>
                                 </div>
+                                <div id="detail-height-preview-frame" class="detail-preview-block" hidden>
+                                    <span class="detail-preview-label">Height map</span>
+                                    <div class="detail-preview-frame">
+                                        <img id="detail-height-preview" class="detail-preview" alt="">
+                                    </div>
+                                </div>
+                                <div id="detail-ao-preview-frame" class="detail-preview-block" hidden>
+                                    <span class="detail-preview-label">Ambient occlusion</span>
+                                    <div class="detail-preview-frame">
+                                        <img id="detail-ao-preview" class="detail-preview" alt="">
+                                    </div>
+                                </div>
                             </div>
                             <div class="detail-actions">
                                 <button id="copy-filename" title="Copy the file name to the clipboard" class="button" type="button">Copy filename</button>
@@ -324,6 +365,7 @@
                                 <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
+                        <div class="detail-body">
                         <div class="detail-edit-column">
                             <section id="candidate-review" class="candidate-review" aria-labelledby="candidate-review-heading" hidden>
                                 <header class="candidate-review-header">
@@ -350,11 +392,11 @@
                                     </table>
                                 </div>
                             </section>
+                            <header class="normal-map-tuning-header">
+                                <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
+                                <span class="field-hint">Default values</span>
+                            </header>
                             <section class="normal-map-tuning" aria-labelledby="normal-map-tuning-heading">
-                                <header class="normal-map-tuning-header">
-                                    <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
-                                    <span class="field-hint">Default values</span>
-                                </header>
                                     <label class="setting-field" for="normal-preset-select">
                                         <span>Parameter preset</span>
                                         <select id="normal-preset-select" title="Saved parameter sets. The choice also applies to the next image you open"></select>
@@ -481,6 +523,7 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
                     </div>
                     <details id="detail-debug" class="detail-debug">
                         <summary>Debug history</summary>

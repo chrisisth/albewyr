@@ -307,6 +307,30 @@ def postprocess_normal(image: Image.Image, parameters: dict[str, float | str]) -
     return _encode_normals(vectors)
 
 
+AO_DIRECTIONS = 8
+AO_STEPS = 6
+AO_SENSITIVITY = 4.0
+
+
+def compute_ao(height: Image.Image) -> Image.Image:
+    """Approximate ambient occlusion from a height map: a point is darker the more its neighbours rise above it."""
+    gray = np.asarray(height.convert("L"), dtype=np.float32) / 255.0
+    rows, cols = np.indices(gray.shape)
+    radius = max(4, min(gray.shape) // 32)
+    occlusion = np.zeros_like(gray)
+    for direction in range(AO_DIRECTIONS):
+        angle = 2.0 * np.pi * direction / AO_DIRECTIONS
+        strongest_rise = np.zeros_like(gray)
+        for step in range(1, AO_STEPS + 1):
+            distance = radius * step / AO_STEPS
+            sample_rows = np.clip(np.rint(rows + distance * np.sin(angle)).astype(int), 0, gray.shape[0] - 1)
+            sample_cols = np.clip(np.rint(cols + distance * np.cos(angle)).astype(int), 0, gray.shape[1] - 1)
+            strongest_rise = np.maximum(strongest_rise, gray[sample_rows, sample_cols] - gray)
+        occlusion += np.clip(strongest_rise * AO_SENSITIVITY, 0.0, 1.0)
+    ao = 1.0 - occlusion / AO_DIRECTIONS
+    return Image.fromarray(np.clip(np.rint(ao * 255), 0, 255).astype(np.uint8), mode="L")
+
+
 def preview_size(source_size: tuple[int, int]) -> tuple[int, int]:
     width, height = source_size
     scale = min(1.0, MAX_PREVIEW_SIZE / max(width, height))
@@ -371,6 +395,14 @@ def cancel_job(job_id: str) -> bool:
 
 
 def run_deepbump(source: Path, destination: Path, overlap: str, job: dict[str, object]) -> str:
+    return _run_deepbump_cli([str(source), str(destination), "color_to_normals", "--color_to_normals-overlap", overlap], destination, job)
+
+
+def run_deepbump_height(normal_path: Path, destination: Path, job: dict[str, object]) -> str:
+    return _run_deepbump_cli([str(normal_path), str(destination), "normals_to_height"], destination, job)
+
+
+def _run_deepbump_cli(arguments: list[str], destination: Path, job: dict[str, object]) -> str:
     status = runtime_status()
     if not status["available"]:
         raise RuntimeError(
@@ -382,15 +414,7 @@ def run_deepbump(source: Path, destination: Path, overlap: str, job: dict[str, o
     if cancel_event.is_set():
         raise GenerationCancelled("generation was stopped")
 
-    command = [
-        str(DEEPBUMP_PYTHON),
-        str(DEEPBUMP_CLI),
-        str(source),
-        str(destination),
-        "color_to_normals",
-        "--color_to_normals-overlap",
-        overlap,
-    ]
+    command = [str(DEEPBUMP_PYTHON), str(DEEPBUMP_CLI), *arguments]
     environment = os.environ.copy()
     environment["PYTHONIOENCODING"] = "utf-8"
     process = subprocess.Popen(
@@ -476,6 +500,13 @@ def generate_round(payload: dict[str, object], job: dict[str, object]) -> dict[s
             with Image.open(raw_path) as raw_normal:
                 normal = postprocess_normal(raw_normal.convert("RGB"), parameters)
             normal.save(normal_path, format="PNG")
+            height_path = staging_dir / "height.png"
+            height_diagnostics = run_deepbump_height(normal_path, height_path, job)
+            if job["cancel"].is_set():
+                raise GenerationCancelled("generation was stopped")
+            with Image.open(height_path) as raw_height:
+                height_map = raw_height.convert("L")
+            compute_ao(height_map).save(staging_dir / "ao.png", format="PNG")
             if map_only:
                 preprocessed_path.unlink(missing_ok=True)
                 raw_path.unlink(missing_ok=True)
@@ -503,10 +534,13 @@ def generate_round(payload: dict[str, object], job: dict[str, object]) -> dict[s
             "generationSeconds": round(elapsed, 3),
             "referenceMeanAngularDistanceDegrees": reference_distance,
             "deepBumpOutput": diagnostics,
-            "artifacts": {"normal": "normal.png"} if map_only else {
+            "heightDeepBumpOutput": height_diagnostics,
+            "artifacts": {"normal": "normal.png", "height": "height.png", "ao": "ao.png"} if map_only else {
                 "preprocessed": "preprocessed.png",
                 "rawNormal": "deepbump-raw.png",
                 "normal": "normal.png",
+                "height": "height.png",
+                "ao": "ao.png",
                 "previewLightA": "preview-light-a.png",
                 "previewLightB": "preview-light-b.png",
             },
@@ -523,6 +557,8 @@ def generate_round(payload: dict[str, object], job: dict[str, object]) -> dict[s
         **round_metadata,
         "outputDirectory": relative_base,
         "normalUrl": relative_base + "/normal.png",
+        "heightUrl": relative_base + "/height.png",
+        "aoUrl": relative_base + "/ao.png",
         **({} if map_only else {
             "previewLightAUrl": relative_base + "/preview-light-a.png",
             "previewLightBUrl": relative_base + "/preview-light-b.png",

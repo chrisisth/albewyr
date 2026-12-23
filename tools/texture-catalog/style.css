@@ -240,6 +240,7 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .asset-tile { position: relative; min-width: 0; overflow: hidden; background: linear-gradient(180deg, rgba(245, 239, 232, .055), transparent 28%), var(--surface); border: 1px solid rgba(90, 85, 80, .72); border-radius: 3px; box-shadow: inset 0 1px 0 rgba(245, 239, 232, .05), 0 2px 0 var(--canvas); }
 .asset-tile:hover, .asset-tile.is-selected { border-color: var(--text-muted); }
 .asset-tile.is-selected { box-shadow: inset 0 0 0 1px var(--accent-dark), 0 2px 0 var(--canvas); }
+.asset-tile.is-opened { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .asset-tile-detail { display: grid; width: 100%; min-width: 0; overflow: hidden; padding: 0; color: var(--text); text-align: left; background: transparent; border: 0; border-radius: inherit; box-shadow: none; }
 .asset-tile-detail:hover:not(:disabled) { background: rgba(245, 239, 232, .035); }
 .asset-tile-detail:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--text); outline-offset: -3px; }
@@ -285,9 +286,20 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .detail-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(90, 85, 80, .55); }
 .detail-header h2 { margin: 0; font-size: 15px; }
 .detail-filename { max-width: 270px; margin: 3px 0 0; color: var(--text-muted); font-size: 10px; overflow-wrap: anywhere; }
-.detail-body { display: grid; grid-template-columns: minmax(190px, .34fr) minmax(0, 1fr); align-items: start; gap: 14px; padding-top: 10px; }
+.detail-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; padding-top: 10px; }
+.detail-preview-column { flex: 1 1 260px; }
+.detail-body { flex: 2 1 340px; min-width: 0; }
+.split-export { position: relative; display: inline-flex; align-items: stretch; align-self: center; }
+.split-export > .button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.godot-map-options { position: relative; display: flex; }
+.detail-save-close { display: flex; gap: 2px; }
+.shortcut-hint { margin: 2px 0 0; color: var(--text-muted); font-size: 9px; letter-spacing: .02em; }
+.godot-map-options > summary { list-style: none; cursor: pointer; font-size: 10px; padding: 4px 8px; border: 1px solid rgba(90, 85, 80, .72); border-left: 0; border-radius: 0 3px 3px 0; display: flex; align-items: center; }
+.godot-map-options > summary::-webkit-details-marker { display: none; }
+.godot-map-choices { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); display: grid; gap: 4px; min-width: 120px; margin: 0; padding: 8px; background: var(--surface); border: 1px solid rgba(90, 85, 80, .72); }
+.godot-map-choices label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
 .detail-preview-column, .detail-edit-column { min-width: 0; }
-.detail-preview-stack { display: grid; gap: 8px; }
+.detail-preview-stack { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .detail-preview-block { min-width: 0; }
 .detail-preview-block[hidden] { display: none; }
 .detail-preview-label { display: block; margin: 0 0 4px; color: var(--text-muted); font-size: 9px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
@@ -401,7 +413,8 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
     .workspace-layout.with-detail .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; }
     .workspace-layout.with-detail .asset-tile { display: block; }
     .workspace-layout.with-detail .tile-preview { aspect-ratio: 4 / 3; border-right: 0; border-bottom: 1px solid rgba(90, 85, 80, .55); }
-    .detail-body { grid-template-columns: minmax(0, 1fr); }
+    .detail-layout { flex-direction: column; }
+    .detail-preview-column, .detail-body { flex: 1 1 auto; width: 100%; }
     .detail-preview-column { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
     .detail-preview { max-height: 300px; }
     .detail-actions { flex-direction: column; }

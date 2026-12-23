@@ -1,7 +1,7 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
 import { createDirectoryServices } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createNormalMapZip, fetchNormalMapPng, normalMapFilename } from "./normal-map-export.js";
+import { downloadBytes, createNormalMapZip, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalMapFilename, normalizeGodotMaps, GODOT_MAP_KINDS } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
@@ -119,7 +119,7 @@ Rules:
         reanalyzeAll: document.getElementById("reanalyze-all"),
         generateNormalSelected: document.getElementById("generate-normal-selected"),
         generateNormalAll: document.getElementById("generate-normal-all"),
-        exportSelectedNormal: document.getElementById("export-selected-normal"),
+        exportGodotTextures: document.getElementById("export-godot-textures"),
         normalExportStatus: document.getElementById("normal-export-status"),
         normalGenerationStatus: document.getElementById("normal-generation-status"),
         normalGenerationProgressTrack: document.getElementById("normal-generation-progress-track"),
@@ -161,6 +161,20 @@ Rules:
         detailNormalPreviewFrame: document.getElementById("detail-normal-preview-frame"),
         detailNormalPreview: document.getElementById("detail-normal-preview"),
         detailNormalPreviewStatus: document.getElementById("detail-normal-preview-status"),
+        detailSelect: document.getElementById("detail-select"),
+        exportGodotDetail: document.getElementById("export-godot-detail"),
+        godotOverviewAlbedo: document.getElementById("godot-overview-albedo"),
+        godotOverviewNormal: document.getElementById("godot-overview-normal"),
+        godotOverviewHeight: document.getElementById("godot-overview-height"),
+        godotOverviewAo: document.getElementById("godot-overview-ao"),
+        godotDetailAlbedo: document.getElementById("godot-detail-albedo"),
+        godotDetailNormal: document.getElementById("godot-detail-normal"),
+        godotDetailHeight: document.getElementById("godot-detail-height"),
+        godotDetailAo: document.getElementById("godot-detail-ao"),
+        detailHeightPreviewFrame: document.getElementById("detail-height-preview-frame"),
+        detailHeightPreview: document.getElementById("detail-height-preview"),
+        detailAoPreviewFrame: document.getElementById("detail-ao-preview-frame"),
+        detailAoPreview: document.getElementById("detail-ao-preview"),
         closeDetail: document.getElementById("close-detail"),
         copyFilename: document.getElementById("copy-filename"),
         reanalyzeDetail: document.getElementById("reanalyze-detail"),
@@ -566,6 +580,8 @@ Rules:
         directoryCatalog.setNormalMap(item, {
             runId: generated.runId || request.runId,
             normalUrl: generated.normalUrl,
+            heightUrl: generated.heightUrl,
+            aoUrl: generated.aoUrl,
             generatedAt: generated.createdAt || new Date().toISOString(),
             parameters: generated.parameters,
             fileSize: sourceFile.size,
@@ -619,6 +635,7 @@ Rules:
         observer: null,
         objectUrls: new Set(),
         selectedPath: "",
+        openedPath: "",
         selectedPaths: new Set(),
         lastAnchorPath: "",
         visibleItems: [],
@@ -734,6 +751,7 @@ Rules:
 
         createTile(item) {
             const tile = document.createElement("div");
+            tile.classList.toggle("is-opened", item.path === this.openedPath);
             tile.className = `asset-tile${item.supported ? "" : " unsupported"}`;
             if (item.status === "running") tile.classList.add("is-running");
             tile.dataset.path = item.path;
@@ -750,7 +768,6 @@ Rules:
             const preview = document.createElement("span");
             preview.className = "tile-preview";
             if (item.supported) {
-                const normalMap = validNormalMapForItem(item);
                 const sourcePane = document.createElement("span");
                 sourcePane.className = "tile-preview-pane tile-preview-source";
                 const image = document.createElement("img");
@@ -765,30 +782,6 @@ Rules:
                 sourceLabel.textContent = "Source";
                 sourcePane.append(image, message, sourceLabel);
                 preview.append(sourcePane);
-                if (normalMap) {
-                    preview.classList.add("has-normal-map");
-                    const normalPane = document.createElement("span");
-                    normalPane.className = "tile-preview-pane tile-preview-normal";
-                    const normalImage = document.createElement("img");
-                    normalImage.className = "tile-image tile-normal-image";
-                    normalImage.alt = `Normal map preview for ${item.fileName}`;
-                    normalImage.loading = "lazy";
-                    normalImage.decoding = "async";
-                    normalImage.addEventListener("error", () => {
-                        if (!normalImage.isConnected) return;
-                        normalImage.hidden = true;
-                        const message = document.createElement("span");
-                        message.className = "thumbnail-message preview-unavailable";
-                        message.textContent = "Normal map unavailable";
-                        normalPane.append(message);
-                    }, { once: true });
-                    const normalLabel = document.createElement("span");
-                    normalLabel.className = "tile-preview-label";
-                    normalLabel.textContent = "Normal";
-                    normalImage.src = normalMap.normalUrl;
-                    normalPane.append(normalImage, normalLabel);
-                    preview.append(normalPane);
-                }
             } else {
                 const message = document.createElement("span");
                 message.className = "thumbnail-message unsupported-message";
@@ -866,7 +859,18 @@ Rules:
             return tile;
         },
 
+        setOpened(path, { scroll = false } = {}) {
+            this.openedPath = path;
+            for (const other of elements.galleryGrid.querySelectorAll(".asset-tile")) {
+                other.classList.toggle("is-opened", other.dataset.path === path);
+            }
+            if (!scroll) return;
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === path);
+            if (tile && tile.scrollIntoView) tile.scrollIntoView({ block: "start" });
+        },
+
         updateSelections() {
+            elements.detailSelect.checked = Boolean(detailPanel.currentPath) && this.selectedPaths.has(detailPanel.currentPath);
             for (const other of elements.galleryGrid.querySelectorAll(".asset-tile")) {
                 const checkbox = other.querySelector(".asset-tile-checkbox");
                 const selected = Boolean(checkbox && this.selectedPaths.has(other.dataset.path));
@@ -942,6 +946,14 @@ Rules:
             detailPanel.open(item, true);
         },
 
+        focusCard(item) {
+            const tile = [...elements.galleryGrid.children].find((candidate) => candidate.dataset.path === item.path);
+            const detailAction = tile && tile.querySelector(".asset-tile-detail");
+            if (!detailAction) return;
+            detailAction.focus({ preventScroll: true });
+            if (detailAction.scrollIntoView) detailAction.scrollIntoView({ block: "nearest" });
+        },
+
         focusItem(item) {
             if (!item || !item.supported) return;
             if (!detailPanel.confirmNavigation(item.path)) return;
@@ -958,10 +970,6 @@ Rules:
                 if (elements.normalFilter.value === "with" && validNormalMapForItem(item)) this.scheduleRender();
                 return;
             }
-            const normalMap = validNormalMapForItem(item);
-            const normalImage = tile.querySelector(".tile-normal-image");
-            if (Boolean(normalMap) !== Boolean(normalImage)
-                || normalImage && normalImage.getAttribute("src") !== normalMap.normalUrl) this.scheduleRender();
             tile.classList.toggle("is-running", item.status === "running");
             const status = tile.querySelector(".tile-status");
             const effectiveStatus = effectiveTileStatus(item);
@@ -1056,6 +1064,8 @@ Rules:
             if (this.saving || (!discardConfirmed && !this.confirmNavigation(item.path))) return false;
             this.currentPath = item.path;
             this.dirty = false;
+            galleryView.setOpened(item.path, { scroll: true });
+            this.syncSelectCheckbox(item);
             setNormalTuningStatus("", "");
             elements.detailPanel.hidden = false;
             elements.workspaceLayout.classList.add("with-detail");
@@ -1067,6 +1077,11 @@ Rules:
             this.renderDebug();
             updateActionAvailability();
             return true;
+        },
+
+        syncSelectCheckbox(item) {
+            elements.detailSelect.disabled = !item.supported;
+            elements.detailSelect.checked = item.supported && galleryView.selectedPaths.has(item.path);
         },
 
         fill(item) {
@@ -1319,7 +1334,24 @@ Rules:
             }
         },
 
+        loadDerivedPreviews(item) {
+            const normalMap = validNormalMapForItem(item);
+            for (const [frame, image, url, label] of [
+                [elements.detailHeightPreviewFrame, elements.detailHeightPreview, normalMap && normalMap.heightUrl, "Height map"],
+                [elements.detailAoPreviewFrame, elements.detailAoPreview, normalMap && normalMap.aoUrl, "Ambient occlusion"]
+            ]) {
+                frame.hidden = !url;
+                if (url) {
+                    if (image.getAttribute("src") !== url) image.src = url;
+                    image.alt = `${label} for ${item.fileName}`;
+                } else {
+                    image.removeAttribute("src");
+                }
+            }
+        },
+
         loadNormalPreview(item) {
+            this.loadDerivedPreviews(item);
             const normalMap = validNormalMapForItem(item);
             if (!normalMap) {
                 this.normalPreviewRequest += 1;
@@ -1442,6 +1474,19 @@ Rules:
             diagnosticsStore.renderDebug(this.currentPath);
         }
     };
+
+    // How many tiles sit in one row, so that Up and Down move one row. In the detail view the list is one column.
+    function galleryColumnCount() {
+        const tiles = [...elements.galleryGrid.children];
+        if (tiles.length < 2) return 1;
+        const rowTop = tiles[0].offsetTop;
+        let count = 0;
+        for (const tile of tiles) {
+            if (tile.offsetTop !== rowTop) break;
+            count += 1;
+        }
+        return Math.max(1, count);
+    }
 
     function formatLogTimestamp(timestamp) {
         const date = new Date(timestamp);
@@ -2329,7 +2374,6 @@ Rules:
         const canQueue = Boolean(directoryCatalog.handle) && !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
         const canChangeFolder = !analysisQueue.running && !normalGenerationQueue.running && !app.loadingDirectory && !app.probing && !app.scanningQuality && !app.movingRejected && !app.exportingNormalMaps;
         const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
-        const selectedNormalMaps = selected.filter((item) => validNormalMapForItem(item));
         const supported = directoryCatalog.items.filter((item) => item.supported);
         elements.openFolder.disabled = !canChangeFolder || !window.isSecureContext || typeof window.showDirectoryPicker !== "function";
         elements.restoreFolder.disabled = !canChangeFolder || !app.rememberedDirectory || elements.openFolder.disabled;
@@ -2344,7 +2388,9 @@ Rules:
         elements.reanalyzeAll.disabled = !canQueue || !supported.length;
         elements.generateNormalSelected.disabled = !canQueue || !selected.length;
         elements.generateNormalAll.disabled = !canQueue || !supported.length;
-        elements.exportSelectedNormal.disabled = app.exportingNormalMaps || !selectedNormalMaps.length;
+        elements.exportGodotTextures.disabled = app.exportingNormalMaps || !selected.length;
+        const openItem = directoryCatalog.items.find((item) => item.path === detailPanel.currentPath);
+        elements.exportGodotDetail.disabled = app.exportingNormalMaps || !openItem || !openItem.supported;
         elements.exportCsv.disabled = !directoryCatalog.handle || !directoryCatalog.items.length;
         const queueRunning = analysisQueue.running || normalGenerationQueue.running;
         const queueStopping = analysisQueue.state === "stopping" || normalGenerationQueue.state === "stopping";
@@ -2396,6 +2442,99 @@ Rules:
         const supported = directoryCatalog.items.filter((item) => item.supported);
         const selected = supported.filter((item) => galleryView.selectedPaths.has(item.path));
         return (selected.length ? selected : supported).filter((item) => !validNormalMapForItem(item));
+    }
+
+    // Both "Export to Zip" buttons share one saved choice of maps.
+    const GODOT_MAPS_KEY = "texture-catalog-godot-maps";
+    const godotMapBoxes = {
+        overview: { albedo: elements.godotOverviewAlbedo, normal: elements.godotOverviewNormal, height: elements.godotOverviewHeight, ao: elements.godotOverviewAo },
+        detail: { albedo: elements.godotDetailAlbedo, normal: elements.godotDetailNormal, height: elements.godotDetailHeight, ao: elements.godotDetailAo }
+    };
+
+    function loadGodotMapChoices() {
+        try {
+            return normalizeGodotMaps(JSON.parse(window.localStorage.getItem(GODOT_MAPS_KEY) || "null"));
+        } catch {
+            return normalizeGodotMaps(null);
+        }
+    }
+
+    function currentGodotMapChoices(set = "overview") {
+        const boxes = godotMapBoxes[set];
+        return normalizeGodotMaps(Object.fromEntries(GODOT_MAP_KINDS.map((kind) => [kind, boxes[kind].checked])));
+    }
+
+    function setGodotMapChoices(choices) {
+        for (const boxes of Object.values(godotMapBoxes)) {
+            for (const kind of GODOT_MAP_KINDS) boxes[kind].checked = choices[kind];
+        }
+    }
+
+    function saveGodotMapChoices(choices) {
+        try {
+            window.localStorage.setItem(GODOT_MAPS_KEY, JSON.stringify(choices));
+        } catch {
+            // Storage unavailable: the choice still holds until the page is reloaded.
+        }
+    }
+
+    setGodotMapChoices(loadGodotMapChoices());
+    for (const [set, boxes] of Object.entries(godotMapBoxes)) {
+        for (const box of Object.values(boxes)) {
+            box.addEventListener("change", () => {
+                const choices = currentGodotMapChoices(set);
+                setGodotMapChoices(choices);
+                saveGodotMapChoices(choices);
+            });
+        }
+    }
+
+    async function albedoPngBytes(item) {
+        const file = await item.fileHandle.getFile();
+        if (file.size !== item.fileSize || file.lastModified !== item.lastModified) {
+            throw new Error(`${item.fileName} changed after the folder scan. Rescan the folder before exporting it.`);
+        }
+        if (/\.png$/i.test(item.fileName)) return new Uint8Array(await file.arrayBuffer());
+        const bitmap = await createImageBitmap(file);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        canvas.getContext("2d").drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const blob = await canvas.convertToBlob({ type: "image/png" });
+        return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    async function exportGodotTextures(items, button, filename = "godot-textures.zip") {
+        if (app.exportingNormalMaps) return;
+        if (!items.length) {
+            setNormalExportStatus("No images are selected for this export.", "warning");
+            return;
+        }
+        app.exportingNormalMaps = true;
+        button.disabled = true;
+        setButtonBusy(button, true, "Preparing Godot ZIP");
+        setNormalExportStatus(`Preparing ${items.length} Godot texture folder(s)…`, "pending");
+        updateActionAvailability();
+        try {
+            const bytes = await createGodotTextureZip(items.map((item) => {
+                const normalMap = validNormalMapForItem(item);
+                return {
+                    fileName: item.fileName,
+                    record: item.record,
+                    normalUrl: normalMap ? normalMap.normalUrl : null,
+                    heightUrl: normalMap ? normalMap.heightUrl : null,
+                    aoUrl: normalMap ? normalMap.aoUrl : null,
+                    readAlbedo: () => albedoPngBytes(item)
+                };
+            }), { maps: currentGodotMapChoices() });
+            downloadBytes(bytes, filename, "application/zip");
+            setNormalExportStatus(`Downloaded ${filename} with ${items.length} texture folder(s).`, "success");
+        } catch (error) {
+            setNormalExportStatus(`Could not export for Godot: ${error.message || error}`, "error");
+        } finally {
+            app.exportingNormalMaps = false;
+            setButtonBusy(button, false);
+            updateActionAvailability();
+        }
     }
 
     async function exportNormalMaps(items, button, asZip) {
@@ -3407,9 +3546,15 @@ Rules:
     elements.generateNormalAll.addEventListener("click", () => {
         queueForNormalGeneration(directoryCatalog.items.filter((item) => item.supported));
     });
-    elements.exportSelectedNormal.addEventListener("click", () => {
-        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && validNormalMapForItem(item));
-        void exportNormalMaps(selected, elements.exportSelectedNormal, true);
+    elements.exportGodotDetail.addEventListener("click", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
+        if (!item) return;
+        const [target] = godotTextureTargets([item]);
+        void exportGodotTextures([item], elements.exportGodotDetail, `${target.base}.zip`);
+    });
+    elements.exportGodotTextures.addEventListener("click", () => {
+        const selected = directoryCatalog.items.filter((item) => galleryView.selectedPaths.has(item.path) && item.supported);
+        void exportGodotTextures(selected, elements.exportGodotTextures);
     });
     elements.jobToggle.addEventListener("click", () => {
         if (app.aiReview) {
@@ -3460,6 +3605,10 @@ Rules:
     elements.discardCandidate.addEventListener("click", () => detailPanel.discardCandidate());
     elements.acceptCandidate.addEventListener("click", () => detailPanel.acceptCandidate());
     elements.closeDetail.addEventListener("click", () => detailPanel.close());
+    elements.detailSelect.addEventListener("change", () => {
+        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
+        if (item) galleryView.setItemSelected(item, elements.detailSelect.checked);
+    });
     elements.copyFilename.addEventListener("click", async () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
         if (!item) return;
@@ -3504,27 +3653,41 @@ Rules:
             openMenu.open = false;
             return;
         }
-        if (elements.detailPanel.hidden) return;
-        if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "s") {
+        const detailOpen = !elements.detailPanel.hidden;
+        if (detailOpen && (event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "s") {
             event.preventDefault();
             detailPanel.save();
             return;
         }
-        if (event.key === "Escape") {
+        if (detailOpen && (event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "e") {
+            event.preventDefault();
+            elements.exportGodotDetail.click();
+            return;
+        }
+        if (detailOpen && event.key === "Escape") {
             event.preventDefault();
             detailPanel.close();
             return;
         }
+        // The divider resizes with the arrow keys when it has focus, and then leaves the images alone.
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const columns = galleryColumnCount();
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
+        if (!step) return;
         const target = event.target;
-        if (["INPUT", "TEXTAREA", "SELECT"].includes(target && target.tagName)) return;
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        // Text fields, dropdowns and sliders keep the arrow keys. Checkboxes and buttons do not use them.
+        const usesArrowKeys = target && (target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable
+            || (target.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "color"].includes(target.type)));
+        if (usesArrowKeys) return;
         const navigable = galleryView.visibleItems.filter((item) => item.supported);
         if (!navigable.length) return;
-        const current = navigable.findIndex((item) => item.path === detailPanel.currentPath);
-        const direction = event.key === "ArrowRight" ? 1 : -1;
-        const nextIndex = current < 0 ? (direction > 0 ? 0 : navigable.length - 1) : (current + direction + navigable.length) % navigable.length;
+        const tile = target && typeof target.closest === "function" ? target.closest(".asset-tile") : null;
+        const currentPath = detailOpen ? detailPanel.currentPath : tile ? tile.dataset.path : "";
+        const current = navigable.findIndex((item) => item.path === currentPath);
+        const next = current < 0 ? (step > 0 ? 0 : navigable.length - 1) : Math.min(navigable.length - 1, Math.max(0, current + step));
         event.preventDefault();
-        galleryView.focusItem(navigable[nextIndex]);
+        if (detailOpen) galleryView.focusItem(navigable[next]);
+        else galleryView.focusCard(navigable[next]);
     });
     window.addEventListener("beforeunload", (event) => {
         const hasPendingCandidates = directoryCatalog.items.some((item) => item.candidate);

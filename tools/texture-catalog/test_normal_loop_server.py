@@ -266,6 +266,12 @@ def fake_deepbump(source: Path, destination: Path, overlap: str, job: dict) -> s
     return ""
 
 
+def fake_deepbump_height(normal: Path, destination: Path, job: dict) -> str:
+    with Image.open(normal) as image:
+        Image.new("RGB", image.size, (128, 128, 128)).save(destination, format="PNG")
+    return ""
+
+
 class SaveTests(unittest.TestCase):
     RUN_ID = "01234567-89ab-cdef-0123-456789abcdef"
 
@@ -276,7 +282,7 @@ class SaveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_dir:
             output_root = Path(temporary_dir) / "outputs"
             run_dir = output_root / self.RUN_ID
-            with patch.object(helper, "OUTPUT_ROOT", output_root), patch.object(helper, "run_deepbump", fake_deepbump):
+            with patch.object(helper, "OUTPUT_ROOT", output_root), patch.object(helper, "run_deepbump", fake_deepbump), patch.object(helper, "run_deepbump_height", fake_deepbump_height):
                 for number, preset in ((1, "Default"), (12, "Earth")):
                     helper.generate_round(
                         {"runId": self.RUN_ID, "roundNumber": number, "filename": "large.png", "imageBase64": image,
@@ -305,17 +311,17 @@ class SaveTests(unittest.TestCase):
                 presets_file.write_text(helper.json.dumps({"presets": [{"name": "Moss", "parameters": parameters}]}), encoding="utf-8")
                 self.assertEqual(helper.settings_options()["presets"][-1], {"name": "Moss", "parameters": parameters})
 
-    def test_map_only_keeps_just_the_normal_map(self) -> None:
+    def test_map_only_keeps_the_maps_without_previews(self) -> None:
         buffer = io.BytesIO()
         Image.new("RGB", (64, 48), (90, 110, 125)).save(buffer, format="PNG")
         payload = {"runId": self.RUN_ID, "roundNumber": 1, "filename": "a.png", "mapOnly": True,
                    "imageBase64": base64.b64encode(buffer.getvalue()).decode("ascii")}
         with tempfile.TemporaryDirectory() as temporary_dir:
             output_root = Path(temporary_dir)
-            with patch.object(helper, "OUTPUT_ROOT", output_root), patch.object(helper, "run_deepbump", fake_deepbump):
+            with patch.object(helper, "OUTPUT_ROOT", output_root), patch.object(helper, "run_deepbump", fake_deepbump), patch.object(helper, "run_deepbump_height", fake_deepbump_height):
                 result = helper.generate_round(payload, {"cancel": threading.Event(), "process": None})
             names = sorted(path.name for path in (output_root / self.RUN_ID / "round-01").iterdir())
-            self.assertEqual(names, ["normal.png", "round.json"])
+            self.assertEqual(names, ["ao.png", "height.png", "normal.png", "round.json"])
             self.assertNotIn("previewLightAUrl", result)
 
     def test_delete_runs_removes_catalog_runs_and_keeps_tuning_runs(self) -> None:
@@ -381,3 +387,14 @@ class DeepBumpSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AmbientOcclusionTests(unittest.TestCase):
+    def test_flat_height_is_unoccluded_and_a_narrow_groove_is_darker_than_the_surface(self):
+        flat = Image.new("L", (64, 64), 128)
+        flat_ao = helper.compute_ao(flat)
+        self.assertEqual(flat_ao.getextrema(), (255, 255))
+
+        groove = Image.new("L", (64, 64), 255)
+        ImageDraw.Draw(groove).line((32, 0, 32, 63), fill=0, width=4)
+        groove_ao = helper.compute_ao(groove)
+        self.assertLess(groove_ao.getpixel((31, 32)), groove_ao.getpixel((2, 2)))
