@@ -243,9 +243,8 @@
                 </details>
                 <div class="browse-controls" aria-label="Browse and filter catalog">
                     <label class="search-field" for="gallery-search">
-                        <span>Search</span>
+                        <span>Search (Ctrl+F)</span>
                         <input id="gallery-search" title="Searches name, description, tags, category and material. Ctrl+F focuses this field" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
-                        <small class="search-hint" aria-hidden="true">Ctrl+F</small>
                     </label>
                     <label class="filter-field" for="status-filter">
                         <span>Status</span>
@@ -424,6 +423,7 @@
                                 <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
+                        <div id="detail-splitter" class="detail-splitter" role="separator" aria-orientation="vertical" aria-label="Width of the image column" tabindex="0"></div>
                         <div class="detail-body">
                         <div class="detail-edit-column">
                             <section id="candidate-review" class="candidate-review" aria-labelledby="candidate-review-heading" hidden>

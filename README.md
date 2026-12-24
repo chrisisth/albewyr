@@ -12,17 +12,13 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 ## Screenshots
 
-The catalog overview with ground, grass and foliage textures:
+The catalog list with the selection tools, quality check and render map controls:
 
-![Catalog overview with a row of textures and their status](docs/images/catalog-overview.png)
+![Catalog list with a row of textures and their status](docs/images/catalog-overview.png)
 
-A seamless result checked in the 3×3 tile view:
+The detail view with a generated normal map and the re-analysis review:
 
-![Processed texture repeated three by three to check the seams](docs/images/catalog-tile-check.png)
-
-The detail view with the texture and its generated normal, height and ambient occlusion maps:
-
-![Texture with its normal, height and ambient occlusion maps side by side](docs/images/catalog-side-by-side.png)
+![Detail view with a generated normal map and the re-analysis review panel](docs/images/catalog-detail-normal-map.png)
 
 ## What you need
 
