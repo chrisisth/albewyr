@@ -11,7 +11,7 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 ## Screenshots
 
-The catalog overview with three ground textures:
+The catalog overview with ground, grass and foliage textures:
 
 ![Catalog overview with a row of textures and their status](docs/images/catalog-overview.png)
 
