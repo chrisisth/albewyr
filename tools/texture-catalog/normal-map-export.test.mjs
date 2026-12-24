@@ -4,7 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./normal-map-export.js", import.meta.url), "utf8");
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const { createGodotTextureZip, createNormalMapZip, createZipArchive, fetchNormalMapPng, godotTextureTargets, normalMapArchivePath, normalMapFilename, normalizeGodotMaps } = await import(moduleUrl);
+const { createGodotTextureZip, createNormalMapZip, createZipArchive, fetchNormalMapPng, godotTextureTargets, normalMapArchivePath, normalMapFilename, normalizeGodotMaps, normalizeGodotRoot } = await import(moduleUrl);
 
 const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
 
@@ -95,9 +95,9 @@ test("Godot exports use category and material as folders, and avoid folder colli
         { fileName: "Moss.png", record: { category: "foliage", material: "unknown" } }
     ]);
     assert.deepEqual(targets.map((target) => target.directory), [
-        "game/assets/textures/wood/old_bark",
-        "game/assets/textures/wood/old_bark_2",
-        "game/assets/textures/foliage/moss"
+        "assets/textures/wood/old_bark",
+        "assets/textures/wood/old_bark_2",
+        "assets/textures/foliage/moss"
     ]);
 });
 
@@ -109,9 +109,9 @@ test("Godot ZIP writes albedo and normal map per asset, and the normal map only 
     ], { fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
     const names = parseLocalZipEntries(archive).map((entry) => entry.name);
     assert.deepEqual(names, [
-        "game/assets/textures/wood/old_bark/old_bark_albedo.png",
-        "game/assets/textures/wood/old_bark/old_bark_normal.png",
-        "game/assets/textures/stone/stone/stone_albedo.png"
+        "assets/textures/wood/old_bark/old_bark_albedo.png",
+        "assets/textures/wood/old_bark/old_bark_normal.png",
+        "assets/textures/stone/stone/stone_albedo.png"
     ]);
 });
 
@@ -122,10 +122,10 @@ test("Godot ZIP adds the height and AO maps when the catalog has them", async ()
     ], { fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
     const names = parseLocalZipEntries(archive).map((entry) => entry.name);
     assert.deepEqual(names, [
-        "game/assets/textures/wood/old_bark/old_bark_albedo.png",
-        "game/assets/textures/wood/old_bark/old_bark_normal.png",
-        "game/assets/textures/wood/old_bark/old_bark_height.png",
-        "game/assets/textures/wood/old_bark/old_bark_ao.png"
+        "assets/textures/wood/old_bark/old_bark_albedo.png",
+        "assets/textures/wood/old_bark/old_bark_normal.png",
+        "assets/textures/wood/old_bark/old_bark_height.png",
+        "assets/textures/wood/old_bark/old_bark_ao.png"
     ]);
 });
 
@@ -134,10 +134,21 @@ test("Godot ZIP keeps only the chosen maps, and an empty choice is refused", asy
     const item = { fileName: "bark.png", record: { category: "wood", material: "old bark" }, normalUrl: "/normal-loop-output/n.png", heightUrl: "/normal-loop-output/h.png", aoUrl: "/normal-loop-output/a.png", readAlbedo: async () => albedo };
     const archive = await createGodotTextureZip([item], { maps: { albedo: false, normal: true, height: false, ao: true }, fetchImpl: async () => new Response(pngBytes), baseUrl: "http://localhost/" });
     assert.deepEqual(parseLocalZipEntries(archive).map((entry) => entry.name), [
-        "game/assets/textures/wood/old_bark/old_bark_normal.png",
-        "game/assets/textures/wood/old_bark/old_bark_ao.png"
+        "assets/textures/wood/old_bark/old_bark_normal.png",
+        "assets/textures/wood/old_bark/old_bark_ao.png"
     ]);
     assert.deepEqual(normalizeGodotMaps(undefined), { albedo: true, normal: true, height: true, ao: true });
     assert.deepEqual(normalizeGodotMaps({ albedo: false, normal: "yes" }), { albedo: false, normal: true, height: true, ao: true });
     await assert.rejects(createGodotTextureZip([item], { maps: { albedo: false, normal: false, height: false, ao: false } }), /Select at least one map/);
+});
+
+test("the ZIP folder defaults to assets/textures and can be changed", () => {
+    const items = [{ fileName: "oak.png", record: { category: "wood", material: "oak" } }];
+    assert.equal(godotTextureTargets(items)[0].directory, "assets/textures/wood/oak");
+    assert.equal(godotTextureTargets(items, { root: "my/project/art" })[0].directory, "my/project/art/wood/oak");
+    assert.equal(normalizeGodotRoot("  /game\\assets/ "), "game/assets");
+    assert.equal(normalizeGodotRoot("../../x"), "x");
+    assert.equal(normalizeGodotRoot("art folder!"), "art_folder_");
+    assert.equal(normalizeGodotRoot(""), "assets/textures");
+    assert.equal(normalizeGodotRoot(null), "assets/textures");
 });

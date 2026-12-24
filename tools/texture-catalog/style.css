@@ -304,6 +304,8 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .godot-map-options > summary::-webkit-details-marker { display: none; }
 .godot-map-choices { position: absolute; z-index: 5; right: 0; top: calc(100% + 4px); display: grid; gap: 4px; min-width: 120px; margin: 0; padding: 8px; background: var(--surface); border: 1px solid rgba(90, 85, 80, .72); }
 .godot-map-choices label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.godot-map-choices .godot-root-field { display: grid; gap: 3px; font-size: 10px; }
+.godot-map-choices .godot-root-field input { width: 100%; font-size: 11px; }
 .detail-preview-column, .detail-edit-column { min-width: 0; }
 .detail-preview-stack { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .detail-preview-block { min-width: 0; }
