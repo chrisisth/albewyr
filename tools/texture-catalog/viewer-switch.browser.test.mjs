@@ -373,7 +373,7 @@ for (const [fileName, fileType, signature] of [
             assert.ok(written, "the file must be written under its own name");
             assert.deepEqual(written.head.slice(0, signature.length), signature, `the file must be ${fileType}`);
             if (fileType === "image/webp") assert.deepEqual(written.head.slice(8, 12), [0x57, 0x45, 0x42, 0x50], "WebP container");
-            assert.deepEqual(written.size, { width: 64, height: 64 }, "the processed result keeps the 64 × 64 size of the source");
+            assert.deepEqual(written.size, { width: 53, height: 53 }, "the processed result is the 64 × 64 source minus the 11 px overlap of No. 2");
             // The saved catalog entry must describe the new file: its size, its date and the maps of this replacement.
             const entryOf = (text) => JSON.parse(text)[fileName];
             const catalogText = await page.evaluate(async () => {
