@@ -407,16 +407,18 @@
                                     <button id="crop-generate" title="Process the crop (or the whole image) and generate normal, height and AO maps from the result" class="button" type="button" disabled>Generate maps</button>
                                     <button id="crop-export" title="Download the result and its maps as a Godot ZIP" class="button" type="button" disabled>Export crop ZIP</button>
                                     <button id="tile-toggle" title="Show the image 3 by 3 to check the seams" class="button" type="button" aria-pressed="false">Tile check 3×3</button>
-                                    <span class="replace-group"><button id="crop-replace" title="Overwrite this image file and its maps with the processed result, after two confirmations" class="button danger" type="button" disabled>Replace original</button></span>
                                 </div>
                                 <output id="crop-status" class="field-hint" role="status" aria-live="polite" hidden></output>
+                            </section>
                                 <div id="tile-panel" class="tile-panel" hidden>
+                                    <div class="tile-head"><span class="detail-preview-label">Tile check 3×3</span>
                                     <label class="tile-source"><span>Tile</span><select id="tile-source"><option value="source">Source image</option><option value="result">Processed result</option></select></label>
+                                    </div>
                                     <div id="tile-view" class="tile-view" role="img" aria-label="Image repeated three by three to check the seams"></div>
                                 </div>
-                            </section>
                             <div class="detail-actions">
                                 <button id="reanalyze-detail" title="Let the vision model analyze this image again" class="button" type="button">Re-analyze image</button>
+                                <span class="replace-group"><button id="crop-replace" title="Overwrite this image file and its maps with the processed result, after two confirmations" class="button danger" type="button" disabled>Replace original</button></span>
                                 <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
