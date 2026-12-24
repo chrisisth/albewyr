@@ -163,19 +163,20 @@ function collageHorizontal(image) {
     return out;
 }
 
-// No. 2: every pixel comes entirely from the original or entirely from the shifted copy. A smoothed noise field
-// moves the boundary between the two, so the strip frays in the middle instead of forming a straight line.
+// No. 2: one overlap strip at the left edge, mixed with the right edge. Column 0 takes the last column, so the wrap
+// join is continuous. Every pixel comes entirely from one of the two. A ramp t runs from 0 to 1 across the strip, and a smoothed noise field moves the
+// boundary, so the strip frays instead of forming a straight line. The rest of the image stays unchanged.
 function scatteredHorizontal(image, noise) {
     const { width: w, height: h, data } = image;
-    const out = createImage(w, h);
-    const shift = Math.floor(w / 2);
+    const out = cloneImage(image);
+    const overlap = Math.max(2, Math.round(w / 6));
     for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const t = tent(x, w);
+        for (let x = 0; x < overlap && x < w; x++) {
+            const t = x / (overlap - 1);
             const n = noise[y * w + x] * 0.5;
-            const keepOriginal = t + n * 4 * t * (1 - t) > 0.5;
+            if (t + n * 4 * t * (1 - t) > 0.5) continue;
             const si = (y * w + x) * 4;
-            const src = keepOriginal ? si : (y * w + mod(x + shift, w)) * 4;
+            const src = (y * w + (w - 1 - x)) * 4;
             out.data.set(data.subarray(src, src + 4), si);
         }
     }

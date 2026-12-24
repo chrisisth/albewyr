@@ -87,3 +87,38 @@ test("shift, pad, crop and transpose keep the pixels they should", () => {
     assert.deepEqual(centre.data, img.data);
     assert.deepEqual(transposeImage(transposeImage(img)).data, img.data);
 });
+
+// No. 2 changes only the edge strips. A single red dot in the middle must stay a single dot, not repeat.
+test("scattered edges keeps the middle unchanged, so a centre dot is not repeated", () => {
+    const w = 240;
+    const h = 240;
+    const src = createImage(w, h);
+    for (let i = 0; i < src.data.length; i += 4) {
+        src.data[i] = 128;
+        src.data[i + 1] = 128;
+        src.data[i + 2] = 128;
+        src.data[i + 3] = 255;
+    }
+    for (let y = 118; y <= 122; y++) {
+        for (let x = 118; x <= 122; x++) {
+            const i = (y * w + x) * 4;
+            src.data[i] = 255;
+            src.data[i + 1] = 0;
+            src.data[i + 2] = 0;
+        }
+    }
+    const countRed = (image) => {
+        let n = 0;
+        for (let i = 0; i < image.data.length; i += 4) if (image.data[i] > 180 && image.data[i + 1] < 90 && image.data[i + 2] < 90) n++;
+        return n;
+    };
+    const out = applySeamless(src, "2", { seed: 3 });
+    assert.equal(countRed(out), countRed(src), "the dot must not be copied into more places");
+    const overlap = Math.round(w / 6);
+    for (let y = overlap; y < h - overlap; y++) {
+        for (let x = overlap; x < w - overlap; x++) {
+            const i = (y * w + x) * 4;
+            assert.deepEqual(Array.from(out.data.subarray(i, i + 4)), Array.from(src.data.subarray(i, i + 4)), `pixel ${x},${y} must stay unchanged`);
+        }
+    }
+});
