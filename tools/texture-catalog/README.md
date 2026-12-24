@@ -90,6 +90,20 @@ If port 8765 is taken, append `--port 18765` and open that port instead. Saved p
 - Open an image's details to see its map, choose a preset or change values, and re-render just that image. The fields show the preset selected there, also after switching images; the parameters are collapsed under **Parameters and presets**.
 - **Export to Zip** writes the checked images, or the open image in the detail view, as Godot texture folders with albedo, normal, height and AO maps. Its menu chooses the maps, and the choice is remembered.
 
+## Read-only MCP server
+
+`mcp_server.py` lets an agent browse `catalog.json` through the Model Context Protocol (stdio). It only reads: it never writes the catalog and does not render, export, crop, delete or replace anything. It needs only the Python standard library.
+
+Run it with the texture folder that contains `catalog.json`:
+
+```
+python mcp_server.py --folder "path/to/textures"
+```
+
+Tools: `list_categories`, `list_tags`, `search_textures` (keywords, tags, category, material, map type, tileable, normal map filter, paging), `get_texture` (one entry with file check and normal map info). The catalog text is English, so search with English keywords.
+
+Tests: `python -I test_mcp_server.py`
+
 ## Iterative normal-map tuning
 
 The separate tuning page needs the local image helper, which also serves the catalog assets and exposes the generation API. From the repository root, start it with the Python environment already used by DeepBump:

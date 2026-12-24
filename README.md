@@ -8,6 +8,7 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 - **Export to Zip** as Godot texture folders, choosing the maps to include.
 - **Make textures seamless** with six methods, check the result in a 3×3 view, and keep an export history.
 - **Keyboard:** Ctrl+S saves, Ctrl+E exports, arrow keys move between images, Esc closes.
+- **Read-only MCP server** lets an agent search the catalog.
 
 ## Screenshots
 
