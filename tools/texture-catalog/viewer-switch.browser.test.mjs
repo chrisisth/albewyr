@@ -122,9 +122,11 @@ async function serve(route) {
 }
 
 // Fake folder with one image. The catalog's own files are kept in memory.
-function folderScript(fixtureBase64) {
+function folderScript(fixtureBase64, fileName = "stone.png", fileType = "image/png") {
     return `
         const fixtureBase64 = ${JSON.stringify(fixtureBase64)};
+        const fileName = ${JSON.stringify(fileName)};
+        const fileType = ${JSON.stringify(fileType)};
         const stored = Object.create(null);
         window.__stored = stored;
         const notFound = () => new DOMException("not found", "NotFoundError");
@@ -133,12 +135,12 @@ function folderScript(fixtureBase64) {
             name,
             async getFile() {
                 if (stored[name] !== undefined) {
-                    const type = name.endsWith(".png") ? "image/png" : "application/json";
-                    return new File([stored[name]], name, { type, lastModified: name === "stone.png" ? 3000 : 2000 });
+                    const type = name === fileName ? fileType : "application/json";
+                    return new File([stored[name]], name, { type, lastModified: name === fileName ? 3000 : 2000 });
                 }
-                if (name === "stone.png") {
+                if (name === fileName) {
                     const bytes = Uint8Array.from(atob(fixtureBase64), (c) => c.charCodeAt(0));
-                    return new File([bytes], name, { type: "image/png", lastModified: 1000 });
+                    return new File([bytes], name, { type: fileType, lastModified: 1000 });
                 }
                 throw notFound();
             },
@@ -158,9 +160,9 @@ function folderScript(fixtureBase64) {
         const root = {
             kind: "directory",
             name: "fixture",
-            async *entries() { yield ["stone.png", fileHandle("stone.png")]; },
+            async *entries() { yield [fileName, fileHandle(fileName)]; },
             async getFileHandle(name, options = {}) {
-                if (name === "stone.png") return fileHandle(name);
+                if (name === fileName) return fileHandle(name);
                 if (!options.create && stored[name] === undefined) throw notFound();
                 return fileHandle(name);
             },
@@ -326,6 +328,107 @@ test("Original and Result switch the big image, and map views follow", {
         assert.equal(await page.evaluate(() => document.getElementById("crop-export").disabled), true);
 
         assert.deepEqual(pageErrors, []);
+    } finally {
+        await browser.close();
+    }
+});
+
+// Replace original for JPEG and WebP: the file keeps its name and format, and its size comes from the processed result.
+for (const [fileName, fileType, signature] of [
+    ["stone.jpg", "image/jpeg", [0xff, 0xd8, 0xff]],
+    ["stone.webp", "image/webp", [0x52, 0x49, 0x46, 0x46]]
+]) {
+    test(`Replace original keeps ${fileName} in its own format`, {
+        skip: playwright ? false : "playwright is not installed",
+        timeout: 180000
+    }, async () => {
+        const fixture = noisePng(64, 64, 9);
+        const browser = await playwright.chromium.launch({ headless: true });
+        try {
+            const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+            const pageErrors = [];
+            page.on("pageerror", (error) => pageErrors.push(error.message));
+            await page.route(`${ORIGIN}/**`, serve);
+            await page.addInitScript({ content: folderScript(fixture.toString("base64"), fileName, fileType) });
+            await page.goto(`${ORIGIN}/index.html`);
+            await page.click("#open-folder");
+            await page.click(`.asset-tile-detail[data-path="${fileName}"]`);
+            await page.waitForFunction(() => !document.getElementById("detail-panel").hidden);
+            await page.selectOption("#seamless-method", "2");
+            await page.click("#crop-generate");
+            await page.waitForFunction(() => !document.getElementById("crop-export").disabled, null, { timeout: 60000 });
+            await page.click("#crop-replace");
+            await page.click("#replace-confirm");
+            await page.click("#replace-confirm");
+            await page.waitForFunction(() => /was replaced/.test(document.getElementById("crop-status").textContent), null, { timeout: 30000 });
+
+            const written = await page.evaluate(async (name) => {
+                const bytes = window.__stored[name];
+                if (!bytes) return null;
+                const bitmap = await createImageBitmap(new Blob([bytes]));
+                const size = { width: bitmap.width, height: bitmap.height };
+                bitmap.close();
+                return { head: Array.from(bytes.slice(0, 12)), size, byteLength: bytes.length };
+            }, fileName);
+            assert.ok(written, "the file must be written under its own name");
+            assert.deepEqual(written.head.slice(0, signature.length), signature, `the file must be ${fileType}`);
+            if (fileType === "image/webp") assert.deepEqual(written.head.slice(8, 12), [0x57, 0x45, 0x42, 0x50], "WebP container");
+            assert.deepEqual(written.size, { width: 64, height: 64 }, "the processed result keeps the 64 × 64 size of the source");
+            // The saved catalog entry must describe the new file: its size, its date and the maps of this replacement.
+            const entryOf = (text) => JSON.parse(text)[fileName];
+            const catalogText = await page.evaluate(async () => {
+                const value = window.__stored["catalog.json"];
+                return value instanceof Blob ? await value.text() : new TextDecoder().decode(value);
+            });
+            const entry = entryOf(catalogText);
+            assert.ok(entry, "the catalog must keep an entry for the replaced file");
+            assert.equal(entry.fileSize, written.byteLength, "the catalog size must match the new file");
+            assert.equal(entry.lastModified, 3000, "the catalog date must match the new file");
+            assert.equal(entry.normalMap?.runId, entry.normalMapRuns?.[0] ?? entry.normalMap?.runId, "the map references must point at the one replacement run");
+            assert.match(entry.normalMap?.normalUrl ?? "", /normal\.png$/);
+            const runIdBefore = entry.normalMap?.runId;
+            // A rescan of the folder must keep the replacement entry and its maps.
+            await page.click("#open-folder");
+            await page.waitForTimeout(3000);
+            const rescanText = await page.evaluate(async () => {
+                const value = window.__stored["catalog.json"];
+                return value instanceof Blob ? await value.text() : new TextDecoder().decode(value);
+            });
+            const rescanEntry = entryOf(rescanText);
+            assert.ok(rescanEntry, "a rescan must keep the entry");
+            assert.equal(rescanEntry.normalMap?.runId, runIdBefore, "a rescan must keep the replacement maps");
+            assert.equal(rescanEntry.fileSize, written.byteLength, "a rescan must keep the new size");
+            assert.deepEqual(pageErrors, []);
+        } finally {
+            await browser.close();
+        }
+    });
+}
+
+test("Replace original leaves the source untouched when the helper fails", {
+    skip: playwright ? false : "playwright is not installed",
+    timeout: 180000
+}, async () => {
+    const fixture = noisePng(64, 64, 5);
+    const browser = await playwright.chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+        await page.route(`${ORIGIN}/**`, serve);
+        // Registered after the general route, so this answer wins for the store call only.
+        await page.route(`${ORIGIN}/api/store-maps`, (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{\"error\":\"helper failed\"}" }));
+        await page.addInitScript({ content: folderScript(fixture.toString("base64"), "stone.jpg", "image/jpeg") });
+        await page.goto(`${ORIGIN}/index.html`);
+        await page.click("#open-folder");
+        await page.click('.asset-tile-detail[data-path="stone.jpg"]');
+        await page.waitForFunction(() => !document.getElementById("detail-panel").hidden);
+        await page.selectOption("#seamless-method", "2");
+        await page.click("#crop-generate");
+        await page.waitForFunction(() => !document.getElementById("crop-export").disabled, null, { timeout: 60000 });
+        await page.click("#crop-replace");
+        await page.click("#replace-confirm");
+        await page.click("#replace-confirm");
+        await page.waitForFunction(() => /Nothing was replaced/.test(document.getElementById("crop-status").textContent), null, { timeout: 30000 });
+        assert.equal(await page.evaluate(() => window.__stored["stone.jpg"] === undefined), true, "the original file must not be written");
     } finally {
         await browser.close();
     }

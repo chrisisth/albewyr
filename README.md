@@ -6,18 +6,18 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 - **Check quality** without a model: unreadable, tiny, blank or near-duplicate images.
 - **Generate normal, height and AO maps** with [DeepBump](https://github.com/HugoTini/DeepBump), tune the settings side by side.
 - **Export to Zip** as Godot texture folders, choosing the maps to include.
-- **Crop**, check seamless tiling in a 3×3 view, and keep an export history.
+- **Make textures seamless** with six methods, check the result in a 3×3 view, and keep an export history.
 - **Keyboard:** Ctrl+S saves, Ctrl+E exports, arrow keys move between images, Esc closes.
 
 ## Screenshots
 
-The catalog overview:
+The catalog overview with three ground textures:
 
 ![Catalog overview with a row of textures and their status](docs/images/catalog-overview.png)
 
-The detail view with the export and render settings:
+A seamless result checked in the 3×3 tile view:
 
-![Selected asset with export, save and render map settings](docs/images/catalog-detail.png)
+![Processed texture repeated three by three to check the seams](docs/images/catalog-tile-check.png)
 
 Review the suggestions of a re-analysis field by field:
 
