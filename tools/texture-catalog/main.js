@@ -1648,7 +1648,16 @@ Rules:
             }
             if (request !== this.tileRequest) return;
             elements.tileView.style.aspectRatio = `${width} / ${height}`;
+            elements.tileView.style.setProperty("--tile-ratio", `${width / height}`);
+            this.fitTileView();
             elements.tileView.style.backgroundImage = `url("${url}")`;
+        },
+
+        fitTileView() {
+            const view = elements.tileView;
+            if (!view || view.hidden) return;
+            const top = view.getBoundingClientRect().top;
+            view.style.setProperty("--tile-max-h", `${Math.max(60, Math.floor(window.innerHeight - top - 16))}px`);
         },
 
         syncOverlay() {
@@ -4338,7 +4347,7 @@ Rules:
         viewer.apply();
     });
     if (window.ResizeObserver) new ResizeObserver(() => cropController.syncOverlay()).observe(elements.detailPreview.parentElement);
-    window.addEventListener("resize", () => cropController.syncOverlay());
+    window.addEventListener("resize", () => { cropController.syncOverlay(); cropController.fitTileView(); });
     elements.exportGodotDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;

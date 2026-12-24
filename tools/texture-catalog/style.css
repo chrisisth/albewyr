@@ -423,7 +423,11 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
     .detail-preview-column, .detail-body { flex: 1 1 auto; width: 100%; }
     .detail-preview-column { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
     .detail-preview { max-height: 450px; }
-    .detail-actions { flex-direction: column; }
+    .detail-header { flex-wrap: wrap; }
+    .detail-header > div:first-child { flex: 1 1 100%; min-width: 0; }
+    .detail-header-actions { flex: 1 1 100%; justify-content: flex-start; }
+    .shortcut-hint { font-size: 8px; line-height: 1.35; }
+    .detail-actions { flex-direction: row; flex-wrap: wrap; }
     .browse-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .search-field { grid-column: 1 / -1; }
     .selected-count { align-self: center; }
@@ -475,6 +479,8 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 /* Replace original sits apart from Export and the other actions, in a border of its own. */
 .replace-group { display: inline-flex; margin-left: auto; padding: 2px; border: 1px dashed var(--accent); border-radius: 3px; }
 .replace-group .button { font-size: 10px; }
+.detail-actions .replace-group { flex: 1; margin-left: 0; }
+.detail-actions .replace-group .button { width: 100%; }
 .export-history-body { display: grid; gap: 6px; min-width: 320px; max-height: 360px; overflow: auto; }
 .export-history-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .export-history-list li { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-muted); }
@@ -491,7 +497,7 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .seamless-stone[hidden] { display: none; }
 .tile-panel { display: grid; gap: 6px; }
 .tile-panel[hidden] { display: none; }
-.tile-view { width: 100%; background-repeat: repeat; background-size: 33.3333% 33.3333%; background-color: var(--canvas); border: 1px solid rgba(90, 85, 80, .55); }
+.tile-view { justify-self: start; width: min(100%, calc(var(--tile-max-h, 60vh) * var(--tile-ratio, 1))); background-repeat: repeat; background-size: 33.3333% 33.3333%; background-color: var(--canvas); border: 1px solid rgba(90, 85, 80, .55); }
 .tile-view[hidden] { display: none; }
 
 /* Preview viewer: one image at a time, or up to four side by side */
