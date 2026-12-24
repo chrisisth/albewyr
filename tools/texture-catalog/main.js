@@ -1671,8 +1671,9 @@ Rules:
             const ratio = view.hidden
                 ? (image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1)
                 : Number(view.style.getPropertyValue("--tile-ratio")) || 1;
-            const half = (column.clientWidth - 8) / 2;
-            const frame = Math.max(120, Math.min(400, Math.floor(half / ratio), room - 24));
+            // Side by side with the tile check, the tile sits beside the images; otherwise it takes the image's place.
+            const width = viewer.mode === "side" ? (column.clientWidth - 8) / 2 : column.clientWidth;
+            const frame = Math.max(120, Math.min(570, Math.floor(width / ratio), room - 24));
             column.style.setProperty("--frame-h", `${frame}px`);
         },
 
