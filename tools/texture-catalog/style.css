@@ -551,10 +551,3 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .detail-preview-stack[data-mode="side"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .detail-preview-stack[data-mode="side"] .detail-preview { max-height: 70vh; min-height: 120px; }
 .detail-preview-stack[data-mode="side"] .detail-preview-frame { min-height: 120px; }
-/* Side by side: the edit column gives its width to the images. Single view keeps the column as it is. */
-@media (min-width: 901px) {
-    .detail-layout:has(#viewer-stack[data-mode="side"]) > .detail-body { flex: 0 1 300px; }
-    .detail-layout:has(#viewer-stack[data-mode="side"]) .detail-fields,
-    .detail-layout:has(#viewer-stack[data-mode="side"]) .normal-map-parameters,
-    .detail-layout:has(#viewer-stack[data-mode="side"]) .normal-map-preset-controls { grid-template-columns: minmax(0, 1fr); }
-}
