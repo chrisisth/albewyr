@@ -1330,6 +1330,7 @@ Rules:
             for (const button of elements.viewerSetButtons) button.setAttribute("aria-pressed", String(button.dataset.set === this.set));
             elements.viewerMode.setAttribute("aria-pressed", String(this.mode === "side"));
             cropController.syncOverlay();
+            cropController.fitTileView();
         }
     };
 
@@ -1651,29 +1652,34 @@ Rules:
             elements.tileView.style.aspectRatio = `${width} / ${height}`;
             elements.tileView.style.setProperty("--tile-ratio", `${width / height}`);
             elements.tileView.style.setProperty("--tile-ratio", `${width / height}`);
-            this.fitTileView();
+            this.fitTileView(false);
             elements.tileView.style.backgroundImage = `url("${url}")`;
         },
 
-        fitTileView() {
+        fitTileView(withFrame = true) {
             const view = elements.tileView;
             if (!view) return;
             if (!view.hidden) {
                 const top = view.getBoundingClientRect().top;
                 view.style.setProperty("--tile-max-h", `${Math.max(60, Math.floor(window.innerHeight - top - 16))}px`);
             }
+            // The frame is set on layout changes only, so opening or closing the tile check does not move anything below it.
+            if (!withFrame) return;
             const column = elements.detailPreview.closest(".detail-preview-column");
             if (!column || !window.matchMedia("(min-width: 901px)").matches) return;
             // The frame height is the same with the tile check open or closed, so the buttons below do not move.
-            const stack = column.querySelector(".detail-preview-stack:not([hidden])") || elements.detailPreview.parentElement;
-            const room = Math.max(60, Math.floor(window.innerHeight - stack.getBoundingClientRect().top - 16));
+            // Measured from the top of the page below the viewer buttons, so scrolling does not change the size.
+            // The tile check fits the window when the page is scrolled to the top.
+            const controls = column.querySelector(".viewer-controls");
+            const documentTop = controls.getBoundingClientRect().bottom + window.scrollY + 8;
+            const room = Math.max(60, Math.floor(window.innerHeight - documentTop - 16));
             const image = elements.detailPreview;
             const ratio = view.hidden
                 ? (image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1)
                 : Number(view.style.getPropertyValue("--tile-ratio")) || 1;
             // Side by side with the tile check, the tile sits beside the images; otherwise it takes the image's place.
             const width = viewer.mode === "side" ? (column.clientWidth - 8) / 2 : column.clientWidth;
-            const frame = Math.max(120, Math.min(570, Math.floor(width / ratio), room - 24));
+            const frame = Math.max(120, Math.min(Math.floor(width / ratio), room - 24));
             column.style.setProperty("--frame-h", `${frame}px`);
         },
 
@@ -4394,7 +4400,41 @@ Rules:
     });
     if (window.ResizeObserver) new ResizeObserver(() => cropController.syncOverlay()).observe(elements.detailPreview.parentElement);
     window.addEventListener("resize", () => { cropController.syncOverlay(); cropController.fitTileView(); });
-    elements.detailPreview.addEventListener("load", () => cropController.fitTileView());
+    for (const image of [elements.detailPreview, elements.detailNormalPreview, elements.detailHeightPreview, elements.detailAoPreview]) {
+        image.addEventListener("load", () => cropController.fitTileView());
+    }
+    // Drag line between the image column and the details. Only in the wide layout; the narrow layout stacks them.
+    const detailSplitter = document.getElementById("detail-splitter");
+    const previewColumnOf = () => elements.detailPreview.closest(".detail-preview-column");
+    const wideDetailLayout = () => window.matchMedia("(min-width: 901px)").matches;
+    const clampPreviewWidth = (px) => {
+        const layout = previewColumnOf().parentElement;
+        return Math.max(200, Math.min(px, layout.clientWidth - 14 - 2 - 340));
+    };
+    const setPreviewWidth = (px) => {
+        previewColumnOf().style.flex = `0 0 ${clampPreviewWidth(px)}px`;
+        cropController.fitTileView();
+    };
+    let splitDrag = null;
+    detailSplitter.addEventListener("pointerdown", (event) => {
+        if (!wideDetailLayout()) return;
+        splitDrag = { x: event.clientX, width: previewColumnOf().getBoundingClientRect().width };
+        detailSplitter.setPointerCapture(event.pointerId);
+        event.preventDefault();
+    });
+    detailSplitter.addEventListener("pointermove", (event) => {
+        if (splitDrag) setPreviewWidth(splitDrag.width + event.clientX - splitDrag.x);
+    });
+    const endSplitDrag = () => { splitDrag = null; };
+    detailSplitter.addEventListener("pointerup", endSplitDrag);
+    detailSplitter.addEventListener("pointercancel", endSplitDrag);
+    detailSplitter.addEventListener("keydown", (event) => {
+        const step = event.shiftKey ? 40 : 10;
+        if (!wideDetailLayout() || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        event.preventDefault();
+        setPreviewWidth(previewColumnOf().getBoundingClientRect().width + (event.key === "ArrowLeft" ? -step : step));
+    });
+    window.addEventListener("resize", () => { if (!wideDetailLayout()) previewColumnOf().style.flex = ""; });
     elements.exportGodotDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;
