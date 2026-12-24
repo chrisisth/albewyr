@@ -499,6 +499,23 @@ button[aria-busy="true"] { display: inline-flex; min-width: 96px; justify-conten
 .tile-panel[hidden] { display: none; }
 .tile-view { justify-self: start; width: min(100%, calc(var(--tile-max-h, 60vh) * var(--tile-ratio, 1))); background-repeat: repeat; background-size: 33.3333% 33.3333%; background-color: var(--canvas); border: 1px solid rgba(90, 85, 80, .55); }
 .tile-view[hidden] { display: none; }
+.viewer-controls .tile-source-bar { display: none; margin-left: auto; }
+.detail-preview-column:has(#tile-panel:not([hidden])) .viewer-controls .tile-source-bar { display: inline-flex; }
+@media (min-width: 901px) {
+    .detail-preview-column:has(#tile-panel:not([hidden])) {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: start;
+    }
+    .detail-preview-column:has(#tile-panel:not([hidden])) > .viewer-controls { grid-column: 1 / -1; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) > #viewer-stack { grid-column: 1; grid-row: 2; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) > .tile-panel { grid-column: 2; grid-row: 2; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) > .crop-panel,
+    .detail-preview-column:has(#tile-panel:not([hidden])) > .detail-actions { grid-column: 1 / -1; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) .crop-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .detail-preview-column:has(#tile-panel:not([hidden])) #viewer-stack[data-mode="single"] .detail-preview-frame { height: var(--frame-h, 300px); }
+    .detail-preview-column:has(#tile-panel:not([hidden])) #viewer-stack[data-mode="single"] .detail-preview { height: var(--frame-h, 300px); max-height: none; min-height: 0; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) > .tile-panel { gap: 0; }
+    .detail-preview-column:has(#tile-panel:not([hidden])) .tile-view { height: var(--frame-h, 300px); width: calc(var(--frame-h, 300px) * var(--tile-ratio, 1)); max-width: 100%; justify-self: start; }
+}
 
 /* Preview viewer: one image at a time, or up to four side by side */
 .viewer-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }

@@ -1649,6 +1649,7 @@ Rules:
             if (request !== this.tileRequest) return;
             elements.tileView.style.aspectRatio = `${width} / ${height}`;
             elements.tileView.style.setProperty("--tile-ratio", `${width / height}`);
+            elements.tileView.style.setProperty("--tile-ratio", `${width / height}`);
             this.fitTileView();
             elements.tileView.style.backgroundImage = `url("${url}")`;
         },
@@ -1657,7 +1658,15 @@ Rules:
             const view = elements.tileView;
             if (!view || view.hidden) return;
             const top = view.getBoundingClientRect().top;
-            view.style.setProperty("--tile-max-h", `${Math.max(60, Math.floor(window.innerHeight - top - 16))}px`);
+            const room = Math.max(60, Math.floor(window.innerHeight - top - 16));
+            view.style.setProperty("--tile-max-h", `${room}px`);
+            const column = view.closest(".detail-preview-column");
+            if (column && window.matchMedia("(min-width: 901px)").matches) {
+                const ratio = Number(view.style.getPropertyValue("--tile-ratio")) || 1;
+                const half = (column.clientWidth - 8) / 2;
+                const frame = Math.max(120, Math.min(400, Math.floor(half / ratio), room - 24));
+                column.style.setProperty("--frame-h", `${frame}px`);
+            }
         },
 
         syncOverlay() {
