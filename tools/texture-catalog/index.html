@@ -352,7 +352,6 @@
                                     <button type="button" class="button viewer-set" data-set="result" aria-pressed="false">Result</button>
                                 </div>
                                 <button id="viewer-mode" type="button" class="button" aria-pressed="false" title="Show up to four images next to each other">Side by side</button>
-                                    <label class="tile-source tile-source-bar"><span>Tile</span><select id="tile-source"><option value="source">Source image</option><option value="result">Processed result</option></select></label>
                             </div>
                             <div id="viewer-stack" class="detail-preview-stack" data-mode="single" data-view="texture">
                                 <div class="detail-preview-block" data-view="texture">
@@ -412,7 +411,9 @@
                                 <output id="crop-status" class="field-hint" role="status" aria-live="polite" hidden></output>
                             </section>
                                 <div id="tile-panel" class="tile-panel" hidden>
-                                    <span class="detail-preview-label">Tile check 3×3</span>
+                                    <div class="tile-head"><span class="detail-preview-label">Tile check 3×3</span>
+                                    <label class="tile-source"><span>Tile</span><select id="tile-source"><option value="source">Source image</option><option value="result">Processed result</option></select></label>
+                                    </div>
                                     <div id="tile-view" class="tile-view" role="img" aria-label="Image repeated three by three to check the seams"></div>
                                 </div>
                             <div class="detail-actions">
