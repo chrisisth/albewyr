@@ -1,7 +1,7 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
 import { createDirectoryServices, normalMapRunIds } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalizeGodotMaps, GODOT_MAP_KINDS } from "./normal-map-export.js";
+import { downloadBytes, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalizeGodotMaps, normalizeGodotRoot, DEFAULT_GODOT_ROOT, GODOT_MAP_KINDS } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
@@ -167,6 +167,8 @@ Rules:
         detailSelect: document.getElementById("detail-select"),
         exportGodotDetail: document.getElementById("export-godot-detail"),
         godotOverviewAlbedo: document.getElementById("godot-overview-albedo"),
+        godotOverviewRoot: document.getElementById("godot-overview-root"),
+        godotDetailRoot: document.getElementById("godot-detail-root"),
         godotOverviewNormal: document.getElementById("godot-overview-normal"),
         godotOverviewHeight: document.getElementById("godot-overview-height"),
         godotOverviewAo: document.getElementById("godot-overview-ao"),
@@ -1497,14 +1499,14 @@ Rules:
             setButtonBusy(button, true, "Preparing crop ZIP");
             updateActionAvailability();
             try {
-                const [target] = godotTextureTargets([cropItem]);
+                const [target] = godotTextureTargets([cropItem], { root: currentGodotRoot() });
                 const bytes = await createGodotTextureZip([{
                     ...cropItem,
                     normalBytes: maps.normalBytes,
                     heightBytes: maps.heightBytes,
                     aoBytes: maps.aoBytes,
                     readAlbedo: async () => maps.albedoBytes
-                }], { maps: currentGodotMapChoices() });
+                }], { maps: currentGodotMapChoices(), root: currentGodotRoot() });
                 const filename = `${target.base}_crop.zip`;
                 downloadBytes(bytes, filename, "application/zip");
                 void keepExport(bytes, filename);
@@ -3227,6 +3229,35 @@ Rules:
     }
 
     setGodotMapChoices(loadGodotMapChoices());
+
+    // The ZIP folder is one saved value for both "Export to Zip" buttons. It defaults to assets/textures.
+    const GODOT_ROOT_KEY = "texture-catalog-godot-root";
+    const godotRootFields = [elements.godotOverviewRoot, elements.godotDetailRoot];
+    function loadGodotRoot() {
+        try {
+            return normalizeGodotRoot(window.localStorage.getItem(GODOT_ROOT_KEY));
+        } catch {
+            return DEFAULT_GODOT_ROOT;
+        }
+    }
+    function currentGodotRoot() {
+        return normalizeGodotRoot(godotRootFields[0].value);
+    }
+    function setGodotRoot(root) {
+        for (const field of godotRootFields) field.value = root;
+    }
+    setGodotRoot(loadGodotRoot());
+    for (const field of godotRootFields) {
+        field.addEventListener("change", () => {
+            const root = normalizeGodotRoot(field.value);
+            setGodotRoot(root);
+            try {
+                window.localStorage.setItem(GODOT_ROOT_KEY, root);
+            } catch {
+                // Storage unavailable: the folder still holds until the page is reloaded.
+            }
+        });
+    }
     for (const [set, boxes] of Object.entries(godotMapBoxes)) {
         for (const box of Object.values(boxes)) {
             box.addEventListener("change", () => {
@@ -3274,7 +3305,7 @@ Rules:
                     aoUrl: normalMap ? normalMap.aoUrl : null,
                     readAlbedo: () => albedoPngBytes(item)
                 };
-            }), { maps: currentGodotMapChoices(), onItem: (done, total) => job.step(done, total) });
+            }), { maps: currentGodotMapChoices(), root: currentGodotRoot(), onItem: (done, total) => job.step(done, total) });
             downloadBytes(bytes, filename, "application/zip");
             void keepExport(bytes, filename);
             setNormalExportStatus(`Downloaded ${filename} with ${items.length} texture folder(s).`, "success");
@@ -4342,7 +4373,7 @@ Rules:
     elements.exportGodotDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;
-        const [target] = godotTextureTargets([item]);
+        const [target] = godotTextureTargets([item], { root: currentGodotRoot() });
         void exportGodotTextures([item], elements.exportGodotDetail, `${target.base}.zip`);
     });
     elements.exportGodotTextures.addEventListener("click", () => {

@@ -199,9 +199,27 @@ function slugName(text) {
     return slug || "texture";
 }
 
-// One Godot folder per asset: game/assets/textures/<category>/<material or file name>/.
+// Folder inside the ZIP. Default is assets/textures; users can change it in the export options.
+export const DEFAULT_GODOT_ROOT = "assets/textures";
+
+// Keeps letters, digits, "_" and "-" in each part, drops "." and "..", and falls back to the default when nothing is left.
+export function normalizeGodotRoot(value) {
+    const cleaned = String(value ?? "")
+        .trim()
+        .replace(/\\/g, "/")
+        .split("/")
+        .map((part) => part.trim())
+        .filter((part) => part && part !== "." && part !== "..")
+        .map((part) => part.replace(/[^A-Za-z0-9_-]+/g, "_"))
+        .filter(Boolean)
+        .join("/");
+    return cleaned || DEFAULT_GODOT_ROOT;
+}
+
+// One Godot folder per asset: <root>/<category>/<material or file name>/.
 // Two assets that would share a folder get a numbered folder name instead.
-export function godotTextureTargets(items) {
+export function godotTextureTargets(items, { root = DEFAULT_GODOT_ROOT } = {}) {
+    const folderRoot = normalizeGodotRoot(root);
     const usedDirectories = new Set();
     return items.map((item) => {
         const record = item.record || {};
@@ -215,7 +233,7 @@ export function godotTextureTargets(items) {
             index += 1;
         }
         usedDirectories.add(`${category}/${base}`);
-        return { item, base, directory: `game/assets/textures/${category}/${base}` };
+        return { item, base, directory: `${folderRoot}/${category}/${base}` };
     });
 }
 
@@ -233,7 +251,7 @@ export async function createGodotTextureZip(items, options = {}) {
     const maps = normalizeGodotMaps(options.maps);
     if (!Object.values(maps).some(Boolean)) throw new TypeError("Select at least one map to export.");
     const entries = [];
-    const targets = godotTextureTargets(items);
+    const targets = godotTextureTargets(items, { root: options.root });
     for (const [index, { item, base, directory }] of targets.entries()) {
         if (maps.albedo) entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
         // Items may carry their map bytes already (crop maps); catalog items are read from the helper's output.
