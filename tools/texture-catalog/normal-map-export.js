@@ -233,17 +233,21 @@ export async function createGodotTextureZip(items, options = {}) {
     const maps = normalizeGodotMaps(options.maps);
     if (!Object.values(maps).some(Boolean)) throw new TypeError("Select at least one map to export.");
     const entries = [];
-    for (const { item, base, directory } of godotTextureTargets(items)) {
+    const targets = godotTextureTargets(items);
+    for (const [index, { item, base, directory }] of targets.entries()) {
         if (maps.albedo) entries.push({ name: `${directory}/${base}_albedo.png`, bytes: await item.readAlbedo() });
-        if (maps.normal && item.normalUrl) {
-            entries.push({ name: `${directory}/${base}_normal.png`, bytes: await fetchNormalMapPng(item.normalUrl, options) });
+        // Items may carry their map bytes already (crop maps); catalog items are read from the helper's output.
+        if (maps.normal && (item.normalBytes || item.normalUrl)) {
+            entries.push({ name: `${directory}/${base}_normal.png`, bytes: item.normalBytes || await fetchNormalMapPng(item.normalUrl, options) });
         }
-        if (maps.height && item.heightUrl) {
-            entries.push({ name: `${directory}/${base}_height.png`, bytes: await fetchNormalMapPng(item.heightUrl, options) });
+        if (maps.height && (item.heightBytes || item.heightUrl)) {
+            entries.push({ name: `${directory}/${base}_height.png`, bytes: item.heightBytes || await fetchNormalMapPng(item.heightUrl, options) });
         }
-        if (maps.ao && item.aoUrl) {
-            entries.push({ name: `${directory}/${base}_ao.png`, bytes: await fetchNormalMapPng(item.aoUrl, options) });
+        if (maps.ao && (item.aoBytes || item.aoUrl)) {
+            entries.push({ name: `${directory}/${base}_ao.png`, bytes: item.aoBytes || await fetchNormalMapPng(item.aoUrl, options) });
         }
+        // Progress for the caller's bubble. Called once per folder, not per file.
+        options.onItem?.(index + 1, targets.length);
     }
     if (!entries.length) throw new Error("No images are available to export.");
     return createZipArchive(entries);

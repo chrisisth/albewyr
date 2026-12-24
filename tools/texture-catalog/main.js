@@ -1,10 +1,13 @@
 import { AnalysisError, applyThinkingVariant, compareModels, createAnalysisParser, createAnalysisSchema, createJpegDataUrl, createLmStudioClient, extractMessageContent, normalizedBaseUrl } from "./llm.js";
-import { createDirectoryServices } from "./store.js";
+import { createDirectoryServices, normalMapRunIds } from "./store.js";
 import { DEFAULT_PARAMETERS, OVERLAPS, PARAMETER_LIMITS, createNormalMapQueue, generateNormalMap, validateParameters } from "./normal-map.js";
-import { downloadBytes, createNormalMapZip, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalMapFilename, normalizeGodotMaps, GODOT_MAP_KINDS } from "./normal-map-export.js";
+import { downloadBytes, createGodotTextureZip, godotTextureTargets, fetchNormalMapPng, normalizeGodotMaps, GODOT_MAP_KINDS } from "./normal-map-export.js";
 import { deleteCustomPreset, loadCustomPresets, loadHelperPresets, saveCustomPresets, serializeCustomPresets, STANDARD_PRESET, upsertCustomPreset } from "./normal-map-presets.js";
 import { scanImages } from "./quality.js";
 import { reviewImage } from "./ai-review.js";
+import { containedImageBox, cropPixelRect, fullCropRect, isFullCrop, setCropEdge } from "./crop.js";
+import { SEAMLESS_METHODS, applySeamless, createImage, wrapPad } from "./seamless.js";
+import { deleteExportFromHistory, exportDownloadPath, listExportHistory, saveExportToHistory } from "./export-history.js";
 
 (() => {
     "use strict";
@@ -176,7 +179,35 @@ Rules:
         detailAoPreviewFrame: document.getElementById("detail-ao-preview-frame"),
         detailAoPreview: document.getElementById("detail-ao-preview"),
         closeDetail: document.getElementById("close-detail"),
-        copyFilename: document.getElementById("copy-filename"),
+        cropOverlay: document.getElementById("crop-overlay"),
+        cropBox: document.getElementById("crop-box"),
+        cropToggle: document.getElementById("crop-toggle"),
+        cropReset: document.getElementById("crop-reset"),
+        cropGenerate: document.getElementById("crop-generate"),
+        cropExport: document.getElementById("crop-export"),
+        cropReplace: document.getElementById("crop-replace"),
+        replaceDialog: document.getElementById("replace-dialog"),
+        replaceMessage: document.getElementById("replace-message"),
+        replaceCancel: document.getElementById("replace-cancel"),
+        replaceConfirm: document.getElementById("replace-confirm"),
+        cropStatus: document.getElementById("crop-status"),
+        cropMaps: document.getElementById("crop-maps"),
+        exportHistoryMenu: document.getElementById("export-history-menu"),
+        viewerStack: document.getElementById("viewer-stack"),
+        viewerSet: document.getElementById("viewer-set"),
+        viewerMode: document.getElementById("viewer-mode"),
+        viewerViewButtons: [...document.querySelectorAll(".viewer-view")],
+        viewerSetButtons: [...document.querySelectorAll(".viewer-set")],
+        exportHistoryList: document.getElementById("export-history-list"),
+        exportHistoryStatus: document.getElementById("export-history-status"),
+        copyPathHint: document.getElementById("copy-path-hint"),
+        seamlessMethod: document.getElementById("seamless-method"),
+        seamlessStone: document.getElementById("seamless-stone"),
+        seamlessStoneField: document.getElementById("seamless-stone-field"),
+        tileToggle: document.getElementById("tile-toggle"),
+        tileSource: document.getElementById("tile-source"),
+        tilePanel: document.getElementById("tile-panel"),
+        tileView: document.getElementById("tile-view"),
         reanalyzeDetail: document.getElementById("reanalyze-detail"),
         normalOverlap: document.getElementById("normal-overlap"),
         normalContrast: document.getElementById("normal-contrast"),
@@ -187,7 +218,6 @@ Rules:
         normalBlur: document.getElementById("normal-blur"),
         normalDetail: document.getElementById("normal-detail"),
         renderNormalMap: document.getElementById("render-normal-map"),
-        exportNormalMap: document.getElementById("export-normal-map"),
         normalTuningStatus: document.getElementById("normal-tuning-status"),
         normalPresetSelect: document.getElementById("normal-preset-select"),
         batchPresetSelect: document.getElementById("batch-preset-select"),
@@ -1043,6 +1073,661 @@ Rules:
         }
     };
 
+    // Export history: every Godot ZIP is also kept by the local helper, outside textures/ and git-ignored.
+    function helperUrl(path) {
+        return new URL(path, window.location.href);
+    }
+
+    function setExportHistoryStatus(message, kind = "") {
+        elements.exportHistoryStatus.textContent = message;
+        elements.exportHistoryStatus.className = `field-hint${kind ? ` ${kind}` : ""}`;
+        elements.exportHistoryStatus.hidden = !message;
+    }
+
+    // A ZIP that could not be kept is reported where the user looks: the status line and the history menu.
+    function reportExportFailure(error) {
+        const message = `The ZIP was downloaded, but it is not in the export history. ${error.message || error}`;
+        setExportHistoryStatus(message, "error");
+        setFolderStatus(message, "warning");
+        elements.exportHistoryMenu.open = true;
+    }
+
+    async function keepExport(bytes, filename) {
+        try {
+            await saveExportToHistory(bytes, filename, { baseUrl: window.location.href });
+        } catch (error) {
+            reportExportFailure(error);
+            return;
+        }
+        await refreshExportHistory();
+        setExportHistoryStatus(`Kept ${filename} in the export history.`, "success");
+    }
+
+    async function refreshExportHistory() {
+        elements.exportHistoryList.replaceChildren();
+        try {
+            const entries = await listExportHistory({ baseUrl: window.location.href });
+            setExportHistoryStatus(entries.length ? `${entries.length} kept export(s), newest first.` : "No exports kept yet. Each Export to Zip and Export crop ZIP is kept here.");
+            for (const entry of entries) elements.exportHistoryList.append(exportHistoryRow(entry));
+        } catch (error) {
+            setExportHistoryStatus(error.message || String(error), "warning");
+        }
+    }
+
+    function exportHistoryRow(entry) {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.className = "export-history-name";
+        name.textContent = entry.name;
+        const date = document.createElement("time");
+        date.dateTime = entry.createdAt;
+        date.textContent = new Date(entry.createdAt).toLocaleString();
+        const download = document.createElement("a");
+        download.className = "button";
+        download.href = helperUrl(exportDownloadPath(entry.id)).href;
+        download.download = entry.name;
+        download.textContent = "Download";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button danger";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", () => void deleteExport(entry));
+        row.append(name, date, download, remove);
+        return row;
+    }
+
+    async function deleteExport(entry) {
+        if (window.confirm && !window.confirm(`Delete the export ${entry.name}? The ZIP is removed from disk for good.`)) return;
+        const job = startJobBubble("Export delete");
+        try {
+            await deleteExportFromHistory(entry.id, { baseUrl: window.location.href });
+        } catch (error) {
+            job.end(`Export delete failed: ${error.message || error}`, "Export delete failed");
+            setExportHistoryStatus(`Could not delete ${entry.name}: ${error.message || error}`, "error");
+            return;
+        }
+        job.end(`Export deleted · ${entry.name}`, "Export deleted");
+        await refreshExportHistory();
+    }
+
+    elements.exportHistoryMenu.addEventListener("toggle", () => {
+        if (elements.exportHistoryMenu.open) void refreshExportHistory();
+    });
+
+    // Crop, seamless processing and maps. The processed result and its maps live in memory only, until they are exported.
+    // The helper run is removed as soon as its maps have been read, so nothing stays on disk without an export.
+    async function cancelHelperJob(jobId) {
+        try {
+            await fetch(helperUrl("/api/cancel"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ jobId })
+            });
+        } catch (error) {
+            console.warn("The job could not be cancelled on the helper.", error);
+        }
+    }
+
+    async function storeReplacementMaps(payload) {
+        const response = await fetch(helperUrl("/api/store-maps"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || `the local helper returned HTTP ${response.status}`);
+        return body;
+    }
+
+    async function deleteHelperRuns(runIds) {
+        try {
+            await fetch(helperUrl("/api/delete-runs"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ runIds })
+            });
+        } catch (error) {
+            console.warn("Generated maps could not be removed from the helper.", error);
+        }
+    }
+
+    // Replacing keeps the file name and format. PNG is written as it is; JPEG and WebP are encoded again from the result.
+    const REPLACE_MIME_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+    function replacementMimeType(fileName) {
+        return REPLACE_MIME_TYPES[String(fileName).split(".").pop().toLowerCase()] || "";
+    }
+
+    async function encodeReplacement(pngBytes, mimeType) {
+        if (mimeType === "image/png") return pngBytes;
+        const bitmap = await createImageBitmap(new Blob([pngBytes], { type: "image/png" }));
+        try {
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0);
+            const blob = await canvas.convertToBlob({ type: mimeType, quality: 0.95 });
+            if (blob.type !== mimeType) throw new Error(`This browser cannot write ${mimeType}.`);
+            return new Uint8Array(await blob.arrayBuffer());
+        } finally {
+            bitmap.close();
+        }
+    }
+
+    // Two separate confirmations: the first one opens the second step, which then resolves the question.
+    let replacementResolve = null;
+    let replacementStep = 0;
+    let replacementItem = null;
+
+    function showReplacementStep() {
+        const name = replacementItem.fileName;
+        const steps = [
+            `Replace ${name} with the processed result? The image file and its normal, height and AO maps are overwritten, and the old maps are removed.`,
+            `Really replace ${name}? This overwrites the file for good. It does not go to the recycle bin, and the new size can differ from the original.`
+        ];
+        elements.replaceMessage.textContent = steps[replacementStep];
+        elements.replaceConfirm.textContent = replacementStep === 0 ? "Continue" : "Yes, replace";
+        elements.replaceDialog.showModal();
+    }
+
+    function askReplacement(item) {
+        return new Promise((resolve) => {
+            replacementResolve = resolve;
+            replacementStep = 0;
+            replacementItem = item;
+            showReplacementStep();
+        });
+    }
+
+    function answerReplacement(accepted) {
+        const resolve = replacementResolve;
+        if (!resolve) return;
+        if (accepted && replacementStep === 0) {
+            replacementStep = 1;
+            showReplacementStep();
+            return;
+        }
+        replacementResolve = null;
+        replacementItem = null;
+        elements.replaceDialog.close();
+        resolve(accepted);
+    }
+
+    function cropFilename(fileName) {
+        return `${fileName.replace(/\.[^.]*$/, "")}_crop.png`;
+    }
+
+    // RGBA pixels of the crop frame, or of the whole image when no crop is set.
+    async function readRegionPixels(file, rect) {
+        const bitmap = await createImageBitmap(file);
+        try {
+            const pixels = rect ? cropPixelRect(rect, bitmap.width, bitmap.height) : { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
+            const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+            const context = canvas.getContext("2d");
+            context.drawImage(bitmap, pixels.x, pixels.y, pixels.width, pixels.height, 0, 0, pixels.width, pixels.height);
+            const data = context.getImageData(0, 0, pixels.width, pixels.height);
+            return { pixels, image: createImage(pixels.width, pixels.height, data.data) };
+        } finally {
+            bitmap.close();
+        }
+    }
+
+    async function imageToPng(image) {
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        canvas.getContext("2d").putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
+        const blob = await canvas.convertToBlob({ type: "image/png" });
+        return new Uint8Array(await blob.arrayBuffer());
+    }
+
+    // The helper maps are made from the image with its wrapped border; this keeps only the centre again.
+    async function cropCenterPng(url, pad, width, height) {
+        const response = await fetch(new URL(url, window.location.href));
+        if (!response.ok) throw new Error(`A generated map could not be read (HTTP ${response.status}).`);
+        const bitmap = await createImageBitmap(await response.blob());
+        try {
+            const scaleX = bitmap.width / (width + 2 * pad);
+            const scaleY = bitmap.height / (height + 2 * pad);
+            const canvas = new OffscreenCanvas(width, height);
+            canvas.getContext("2d").drawImage(bitmap, pad * scaleX, pad * scaleY, width * scaleX, height * scaleY, 0, 0, width, height);
+            const blob = await canvas.convertToBlob({ type: "image/png" });
+            return new Uint8Array(await blob.arrayBuffer());
+        } finally {
+            bitmap.close();
+        }
+    }
+
+    function pngObjectUrl(bytes) {
+        return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+    }
+
+    // What the preview shows: one image (Texture, Normal, Height or AO), or up to four side by side.
+    // The set is the catalog image or the crop result. The choice is kept while images change.
+    const viewer = {
+        view: "texture",
+        set: "catalog",
+        mode: "single",
+        available(view) {
+            if (view === "texture") return true;
+            if (this.set === "result") return Boolean(cropController.maps);
+            const frame = { normal: elements.detailNormalPreviewFrame, height: elements.detailHeightPreviewFrame, ao: elements.detailAoPreviewFrame }[view];
+            return Boolean(frame) && !frame.hidden;
+        },
+        apply() {
+            const hasResult = Boolean(cropController.maps);
+            if (this.set === "result" && !hasResult) this.set = "catalog";
+            if (!this.available(this.view)) this.view = "texture";
+            elements.viewerSet.hidden = !hasResult;
+            elements.viewerStack.hidden = this.set === "result";
+            elements.cropMaps.hidden = this.set !== "result" || !hasResult;
+            for (const container of [elements.viewerStack, elements.cropMaps]) {
+                container.dataset.mode = this.mode;
+                container.dataset.view = this.view;
+            }
+            for (const button of elements.viewerViewButtons) {
+                button.disabled = !this.available(button.dataset.view);
+                button.setAttribute("aria-pressed", String(button.dataset.view === this.view));
+            }
+            for (const button of elements.viewerSetButtons) button.setAttribute("aria-pressed", String(button.dataset.set === this.set));
+            elements.viewerMode.setAttribute("aria-pressed", String(this.mode === "side"));
+            elements.viewerMode.textContent = this.mode === "side" ? "Single image" : "Side by side";
+            cropController.syncOverlay();
+        }
+    };
+
+    const cropController = {
+        item: null,
+        rect: fullCropRect(),
+        overlayShown: false,
+        maps: null,
+        mapsRendered: null,
+        generation: null,
+        pendingRunId: "",
+        dragEdge: "",
+        tileShown: false,
+        tileUrl: "",
+        tileRequest: 0,
+        replacing: false,
+
+        reset(item) {
+            this.discard();
+            this.item = item || null;
+            this.rect = fullCropRect();
+            this.overlayShown = false;
+            this.tileShown = false;
+            this.releaseTile();
+            this.render();
+        },
+
+        releaseTile() {
+            if (this.tileUrl) URL.revokeObjectURL(this.tileUrl);
+            this.tileUrl = "";
+        },
+
+        discardMaps() {
+            if (!this.maps) return;
+            for (const key of ["albedoUrl", "normalUrl", "heightUrl", "aoUrl"]) URL.revokeObjectURL(this.maps[key]);
+            this.maps = null;
+        },
+
+        // A generation that is still running is cancelled on the helper. Its run is removed in generate().
+        discard() {
+            if (this.generation) {
+                this.generation.discarded = true;
+                void cancelHelperJob(this.generation.jobId);
+                this.generation = null;
+                this.pendingRunId = "";
+            }
+            this.discardMaps();
+        },
+
+        setStatus(message, kind = "") {
+            elements.cropStatus.textContent = message;
+            elements.cropStatus.className = `field-hint${kind ? ` ${kind}` : ""}`;
+            elements.cropStatus.hidden = !message;
+        },
+
+        toggle() {
+            this.overlayShown = !this.overlayShown;
+            this.render();
+        },
+
+        resetRect() {
+            this.rect = fullCropRect();
+            this.discardMaps();
+            this.setStatus("");
+            this.render();
+        },
+
+        setRect(next) {
+            const current = this.rect;
+            if (next.x0 === current.x0 && next.y0 === current.y0 && next.x1 === current.x1 && next.y1 === current.y1) return;
+            this.rect = next;
+            this.discardMaps();
+            this.setStatus("");
+            this.render();
+        },
+
+        dragTo(event) {
+            if (!this.dragEdge) return;
+            const box = elements.cropOverlay.getBoundingClientRect();
+            const horizontal = this.dragEdge === "left" || this.dragEdge === "right";
+            const value = horizontal ? (event.clientX - box.left) / box.width : (event.clientY - box.top) / box.height;
+            this.setRect(setCropEdge(this.rect, this.dragEdge, value));
+        },
+
+        async generate() {
+            const item = this.item;
+            if (!item || !item.supported || this.generation || this.replacing) return;
+            this.discardMaps();
+            const runId = crypto.randomUUID();
+            const jobId = crypto.randomUUID();
+            const token = { jobId, discarded: false };
+            const method = elements.seamlessMethod.value;
+            const methodLabel = SEAMLESS_METHODS.find((entry) => entry.id === method).label;
+            this.generation = token;
+            this.pendingRunId = runId;
+            const job = startJobBubble("Crop maps");
+            this.setStatus(`${methodLabel}: processing and generating maps…`, "pending");
+            this.render();
+            const stale = () => token.discarded || this.item !== item;
+            try {
+                const file = await item.fileHandle.getFile();
+                if (file.size !== item.fileSize || file.lastModified !== item.lastModified) {
+                    throw new Error("The source changed after the folder scan. Rescan the folder before processing it.");
+                }
+                const { image } = await readRegionPixels(file, isFullCrop(this.rect) ? null : this.rect);
+                const stone = Number(elements.seamlessStone.value) || 20;
+                const processed = applySeamless(image, method, { seed: 1, stoneDiameter: stone });
+                if (stale()) throw new DOMException("The crop was discarded.", "AbortError");
+                const albedoBytes = await imageToPng(processed);
+                const pad = Math.round(Math.min(processed.width, processed.height) / 4);
+                const padded = await imageToPng(wrapPad(processed, pad));
+                const { parameters } = readNormalParameters(item);
+                const generated = await generateNormalMap({
+                    filename: cropFilename(item.fileName),
+                    imageBase64: await fileToBase64(new Blob([padded], { type: "image/png" })),
+                    parameters,
+                    runId,
+                    jobId,
+                    roundNumber: 1
+                });
+                if (stale()) throw new DOMException("The crop was discarded.", "AbortError");
+                const [normalBytes, heightBytes, aoBytes] = await Promise.all([generated.normalUrl, generated.heightUrl, generated.aoUrl]
+                    .map((url) => cropCenterPng(url, pad, processed.width, processed.height)));
+                if (stale()) throw new DOMException("The crop was discarded.", "AbortError");
+                this.maps = {
+                    albedoBytes,
+                    albedoUrl: pngObjectUrl(albedoBytes),
+                    normalBytes,
+                    normalUrl: pngObjectUrl(normalBytes),
+                    heightBytes,
+                    heightUrl: pngObjectUrl(heightBytes),
+                    aoBytes,
+                    aoUrl: pngObjectUrl(aoBytes),
+                    width: processed.width,
+                    height: processed.height
+                };
+                this.setStatus(`${methodLabel} · ${processed.width} × ${processed.height} px. Nothing is kept until you export.`, "success");
+                job.end(`Crop maps done · ${processed.width} × ${processed.height} px`, "Crop maps done");
+                // Jump straight to the result, so the effect of the method is visible at once.
+                viewer.set = "result";
+                elements.tileSource.value = "result";
+            } catch (error) {
+                if (error && error.name === "AbortError") {
+                    job.end("Stopped · crop discarded", "Crop maps stopped");
+                    return;
+                }
+                job.end(`Crop maps failed: ${error.message || error}`, "Crop maps failed");
+                this.setStatus(`Processing failed: ${error.message || error}`, "error");
+            } finally {
+                void deleteHelperRuns([runId]);
+                if (this.generation === token) {
+                    this.generation = null;
+                    this.pendingRunId = "";
+                }
+                this.render();
+            }
+        },
+
+        async exportZip(button) {
+            const item = this.item;
+            const maps = this.maps;
+            if (!item || !maps || app.exportingNormalMaps) return;
+            const cropItem = { fileName: cropFilename(item.fileName), record: item.record };
+            app.exportingNormalMaps = true;
+            const job = startJobBubble("Crop ZIP export");
+            setButtonBusy(button, true, "Preparing crop ZIP");
+            updateActionAvailability();
+            try {
+                const [target] = godotTextureTargets([cropItem]);
+                const bytes = await createGodotTextureZip([{
+                    ...cropItem,
+                    normalBytes: maps.normalBytes,
+                    heightBytes: maps.heightBytes,
+                    aoBytes: maps.aoBytes,
+                    readAlbedo: async () => maps.albedoBytes
+                }], { maps: currentGodotMapChoices() });
+                const filename = `${target.base}_crop.zip`;
+                downloadBytes(bytes, filename, "application/zip");
+                void keepExport(bytes, filename);
+                this.setStatus(`Downloaded ${filename}.`, "success");
+                job.end(`Crop ZIP export done · ${filename}`, "Crop ZIP export done");
+            } catch (error) {
+                job.end(`Crop ZIP export failed: ${error.message || error}`, "Crop ZIP export failed");
+                this.setStatus(`Could not export: ${error.message || error}`, "error");
+            } finally {
+                app.exportingNormalMaps = false;
+                setButtonBusy(button, false);
+                updateActionAvailability();
+                this.render();
+            }
+        },
+
+        // Replace original: the image file and its maps become the processed result. Only after two confirmations.
+        async replaceOriginal() {
+            const item = this.item;
+            const maps = this.maps;
+            const mimeType = item ? replacementMimeType(item.fileName) : "";
+            if (!item || !item.supported || !maps || !mimeType || this.generation || this.replacing || app.exportingNormalMaps) return;
+            if (!(await askReplacement(item))) return;
+            if (this.item !== item || this.maps !== maps) return;
+            this.replacing = true;
+            this.setStatus(`Replacing ${item.fileName}…`, "pending");
+            const job = startJobBubble("Replace original");
+            this.render();
+            let runId = "";
+            let fileWritten = false;
+            try {
+                const file = await item.fileHandle.getFile();
+                if (file.size !== item.fileSize || file.lastModified !== item.lastModified) {
+                    throw new Error("The source changed after the folder scan. Rescan the folder before replacing it.");
+                }
+                const bytes = await encodeReplacement(maps.albedoBytes, mimeType);
+                const { parameters } = readNormalParameters(item);
+                runId = crypto.randomUUID();
+                // The maps are stored on the helper first. If that fails, the image file has not been touched.
+                const stored = await storeReplacementMaps({
+                    runId,
+                    filename: item.fileName,
+                    parameters,
+                    normal: await fileToBase64(new Blob([maps.normalBytes], { type: "image/png" })),
+                    height: await fileToBase64(new Blob([maps.heightBytes], { type: "image/png" })),
+                    ao: await fileToBase64(new Blob([maps.aoBytes], { type: "image/png" }))
+                });
+                if (this.item !== item || this.maps !== maps) throw new Error("The selected image changed while the maps were stored.");
+                // A writable only replaces the file on close, so a failed write leaves the original as it was.
+                const writable = await item.fileHandle.createWritable();
+                try {
+                    await writable.write(bytes);
+                    await writable.close();
+                } catch (error) {
+                    if (typeof writable.abort === "function") await writable.abort().catch(() => {});
+                    throw error;
+                }
+                fileWritten = true;
+                const written = await item.fileHandle.getFile();
+                const oldRunIds = normalMapRunIds(item.record).filter((id) => id !== stored.runId);
+                item.fileSize = written.size;
+                item.lastModified = written.lastModified;
+                item.record.fileSize = written.size;
+                item.record.lastModified = written.lastModified;
+                directoryCatalog.setNormalMap(item, {
+                    runId: stored.runId,
+                    normalUrl: stored.normalUrl,
+                    heightUrl: stored.heightUrl,
+                    aoUrl: stored.aoUrl,
+                    generatedAt: stored.createdAt,
+                    parameters: stored.parameters,
+                    fileSize: written.size,
+                    lastModified: written.lastModified
+                });
+                item.record.normalMapRuns = [stored.runId];
+                await directoryCatalog.saveNow();
+                const mapError = await deleteNormalMaps(oldRunIds);
+                this.reset(item);
+                viewer.set = "catalog";
+                galleryView.render(directoryCatalog.items);
+                detailPanel.loadPreview(item);
+                detailPanel.loadDerivedPreviews(item);
+                detailPanel.loadNormalPreview(item);
+                this.setStatus(
+                    mapError
+                        ? `${item.fileName} was replaced. Its old maps could not be removed: ${mapError}`
+                        : `${item.fileName} was replaced with the processed result, and its maps were replaced too.`,
+                    mapError ? "error" : "success"
+                );
+                job.end(`Replace original done · ${item.fileName}`, "Replace original done");
+            } catch (error) {
+                if (!fileWritten && runId) void deleteHelperRuns([runId]);
+                const reason = error.message || error;
+                const message = fileWritten
+                    ? `The image file was replaced, but its maps could not be recorded: ${reason}`
+                    : `Nothing was replaced, the original is unchanged. ${reason}`;
+                job.end(`Replace original failed: ${reason}`, "Replace original failed");
+                this.setStatus(message, "error");
+            } finally {
+                this.replacing = false;
+                this.render();
+            }
+        },
+
+        // Tile check: the chosen image repeated 3 by 3, so the seams show in the middle tile.
+        async updateTile() {
+            const item = this.item;
+            const visible = this.tileShown && Boolean(item && item.supported);
+            elements.tileToggle.textContent = this.tileShown ? "Hide tile check" : "Tile check 3×3";
+            elements.tileToggle.setAttribute("aria-pressed", String(this.tileShown));
+            elements.tileToggle.disabled = !(item && item.supported);
+            const resultOption = elements.tileSource.querySelector('option[value="result"]');
+            if (resultOption) resultOption.disabled = !this.maps;
+            if (!this.maps && elements.tileSource.value === "result") elements.tileSource.value = "source";
+            if (!visible) {
+                this.releaseTile();
+                elements.tileView.style.backgroundImage = "";
+                elements.tileView.hidden = true;
+                elements.tilePanel.hidden = true;
+                return;
+            }
+            elements.tilePanel.hidden = false;
+            elements.tileView.hidden = false;
+            const request = ++this.tileRequest;
+            let url;
+            let width;
+            let height;
+            if (elements.tileSource.value === "result" && this.maps) {
+                url = this.maps.albedoUrl;
+                width = this.maps.width;
+                height = this.maps.height;
+            } else {
+                const file = await item.fileHandle.getFile();
+                const bitmap = await createImageBitmap(file);
+                width = bitmap.width;
+                height = bitmap.height;
+                bitmap.close();
+                this.releaseTile();
+                this.tileUrl = URL.createObjectURL(file);
+                url = this.tileUrl;
+            }
+            if (request !== this.tileRequest) return;
+            elements.tileView.style.aspectRatio = `${width} / ${height}`;
+            elements.tileView.style.backgroundImage = `url("${url}")`;
+        },
+
+        syncOverlay() {
+            const image = elements.detailPreview;
+            const overlay = elements.cropOverlay;
+            const frame = image.parentElement;
+            // The crop frame belongs to the source texture, so it is only drawn where that texture is shown.
+            const textureShown = viewer.set === "catalog" && (viewer.mode === "side" || viewer.view === "texture");
+            if (!this.overlayShown || !textureShown || !this.item || !image.naturalWidth || !image.getAttribute("src")) {
+                overlay.hidden = true;
+                return;
+            }
+            const frameRect = frame.getBoundingClientRect();
+            const imageRect = image.getBoundingClientRect();
+            const box = containedImageBox(imageRect.width, imageRect.height, image.naturalWidth, image.naturalHeight);
+            overlay.hidden = false;
+            overlay.style.left = `${imageRect.left - frameRect.left - frame.clientLeft + box.left}px`;
+            overlay.style.top = `${imageRect.top - frameRect.top - frame.clientTop + box.top}px`;
+            overlay.style.width = `${box.width}px`;
+            overlay.style.height = `${box.height}px`;
+        },
+
+        renderMaps() {
+            if (this.mapsRendered === this.maps) return;
+            this.mapsRendered = this.maps;
+            elements.cropMaps.replaceChildren();
+            elements.cropMaps.hidden = !this.maps;
+            if (!this.maps) return;
+            const entries = [
+                ["texture", "Processed texture", this.maps.albedoUrl],
+                ["normal", "Normal map", this.maps.normalUrl],
+                ["height", "Height map", this.maps.heightUrl],
+                ["ao", "Ambient occlusion", this.maps.aoUrl]
+            ];
+            for (const [view, label, source] of entries) {
+                const block = document.createElement("div");
+                block.className = "detail-preview-block";
+                block.dataset.view = view;
+                const caption = document.createElement("span");
+                caption.className = "detail-preview-label";
+                caption.textContent = label;
+                const frame = document.createElement("div");
+                frame.className = "detail-preview-frame";
+                const image = document.createElement("img");
+                image.className = "detail-preview";
+                image.alt = label;
+                image.src = source;
+                frame.append(image);
+                block.append(caption, frame);
+                elements.cropMaps.append(block);
+            }
+        },
+
+        render() {
+            const hasItem = Boolean(this.item && this.item.supported);
+            const busy = Boolean(this.generation);
+            elements.cropToggle.textContent = this.overlayShown ? "Hide crop frame" : "Select crop";
+            elements.cropToggle.setAttribute("aria-pressed", String(this.overlayShown));
+            elements.cropToggle.disabled = !hasItem;
+            elements.cropReset.disabled = !hasItem || busy || isFullCrop(this.rect);
+            elements.cropGenerate.disabled = !hasItem || busy;
+            elements.cropExport.disabled = !this.maps || busy || app.exportingNormalMaps;
+            elements.cropReplace.disabled = !hasItem || !this.maps || busy || this.replacing || app.exportingNormalMaps
+                || !replacementMimeType(hasItem ? this.item.fileName : "");
+            elements.seamlessMethod.disabled = busy;
+            elements.seamlessStone.disabled = busy;
+            elements.seamlessStoneField.hidden = elements.seamlessMethod.value !== "4a";
+            Object.assign(elements.cropBox.style, {
+                left: `${this.rect.x0 * 100}%`,
+                top: `${this.rect.y0 * 100}%`,
+                width: `${(this.rect.x1 - this.rect.x0) * 100}%`,
+                height: `${(this.rect.y1 - this.rect.y0) * 100}%`
+            });
+            this.renderMaps();
+            viewer.apply();
+            void this.updateTile();
+        }
+    };
+
     const detailPanel = {
         currentPath: "",
         previewUrl: "",
@@ -1064,6 +1749,7 @@ Rules:
             if (this.saving || (!discardConfirmed && !this.confirmNavigation(item.path))) return false;
             this.currentPath = item.path;
             this.dirty = false;
+            cropController.reset(item);
             galleryView.setOpened(item.path, { scroll: true });
             this.syncSelectCheckbox(item);
             setNormalTuningStatus("", "");
@@ -1281,7 +1967,6 @@ Rules:
             const normalLocked = locked || analysisQueue.running || normalGenerationQueue.running || app.exportingNormalMaps;
             for (const control of Object.values(NORMAL_PARAMETER_CONTROLS)) control.disabled = normalLocked;
             elements.renderNormalMap.disabled = normalLocked || !item;
-            elements.exportNormalMap.disabled = app.exportingNormalMaps || !validNormalMapForItem(item);
         },
 
         refresh(item) {
@@ -1452,6 +2137,7 @@ Rules:
             this.normalPreviewUrl = "";
             const previousPath = this.currentPath;
             this.currentPath = "";
+            cropController.reset(null);
             normalParametersPath = "";
             this.dirty = false;
             elements.detailPreview.removeAttribute("src");
@@ -1810,20 +2496,51 @@ Rules:
         createBubble(entry, animated = true) {
             const bubble = document.createElement("span");
             bubble.className = `progress-bubble${entry.kind ? ` progress-bubble-${entry.kind}` : ""}`;
+            if (/fail|error|abort/i.test(entry.label)) bubble.classList.add("progress-bubble-alert");
             bubble.textContent = entry.label;
             bubble.setAttribute("aria-label", entry.accessibleLabel || entry.label);
             bubble.title = entry.accessibleLabel || entry.label;
-            const divider = elements.workspaceDivider.getBoundingClientRect();
-            const atDivider = !elements.workspaceDivider.hidden && divider.width > 0 && divider.height > 0;
             const viewportWidth = Math.max(1, window.innerWidth || 1);
             const viewportHeight = Math.max(1, window.innerHeight || 1);
             const swayMagnitude = Math.min(12, Math.max(4, viewportWidth * 0.02));
-            // Without an open detail panel there is no divider: rise along the right edge instead.
-            const x = atDivider ? Math.min(viewportWidth, Math.max(0, divider.left + divider.width / 2 - 3)) : viewportWidth - 14;
-            const yMin = atDivider ? Math.max(0, divider.top) : viewportHeight * 0.6;
-            const yMax = Math.min(viewportHeight - 64, atDivider ? divider.bottom - 64 : viewportHeight);
-            if (yMax < yMin) return null;
-            const y = yMin + Math.random() * (yMax - yMin);
+            // Bubbles rise in the lower sixth of the window. The bubble's right edge is x. A spot is skipped when it
+            // overlaps another bubble or sits on a control.
+            const width = 110;
+            const height = 48;
+            const lowerSixth = viewportHeight * (5 / 6);
+            const lowestY = viewportHeight - height - 4;
+            const rightEdge = viewportWidth - 12;
+            // Without an image open: the bottom-right sixth of the window (3 columns by 2 rows), at shifting spots.
+            let minX = Math.min(rightEdge, viewportWidth * 2 / 3 + 164);
+            let minY = lowerSixth;
+            let maxY = Math.max(lowerSixth, lowestY);
+            let x = rightEdge;
+            const divider = elements.workspaceDivider.getBoundingClientRect();
+            const atDivider = !elements.workspaceDivider.hidden && divider.width > 0 && divider.height > 0;
+            if (atDivider) {
+                // With an image open: at the workspace divider, lower sixth only. Its x stays fixed; only y varies.
+                x = Math.min(rightEdge, Math.max(0, divider.left + divider.width / 2 - 3));
+                minX = x;
+                minY = Math.max(lowerSixth, divider.top);
+                maxY = Math.min(lowestY, divider.bottom - 64);
+                if (maxY < minY) {
+                    minY = lowerSixth;
+                    maxY = Math.max(lowerSixth, lowestY);
+                }
+            }
+            const existing = Array.from(elements.completionBubbles.children || [], (node) => node.getBoundingClientRect?.() || {});
+            let y = minY;
+            for (let attempt = 0; attempt < 12; attempt += 1) {
+                const candidateX = atDivider ? x : minX + Math.random() * (rightEdge - minX);
+                const candidateY = minY + Math.random() * (maxY - minY);
+                const overlaps = existing.some((rect) => rect.left < candidateX && rect.right > candidateX - width
+                    && rect.top < candidateY + height && rect.bottom > candidateY);
+                const onControl = typeof document.elementsFromPoint === "function" && document.elementsFromPoint(candidateX - width / 2, candidateY + height / 2)
+                    .some((node) => node.matches?.("button, input, select, textarea, a, label, summary"));
+                x = candidateX;
+                y = candidateY;
+                if (!overlaps && !onControl) break;
+            }
             bubble.style.setProperty("--bubble-x", `${x}px`);
             bubble.style.setProperty("--bubble-y", `${y}px`);
             bubble.style.setProperty("--bubble-sway", `${Math.round(swayMagnitude)}px`);
@@ -1878,6 +2595,37 @@ Rules:
             }
         }
     };
+
+    // Start and end bubbles for one-off actions (crop maps, exports, deletes, folder scan, connection check).
+    // A batch adds a few step bubbles at most, never one per image. Overlapping jobs share one bubble run.
+    const jobBubbles = { open: 0, ownsView: false };
+
+    function startJobBubble(label) {
+        if (jobBubbles.open === 0 && !progressBubbleView.active) {
+            progressBubbleView.begin();
+            jobBubbles.ownsView = true;
+        }
+        jobBubbles.open += 1;
+        progressBubbleView.append(`${label} started`, "record");
+        let ended = false;
+        return {
+            step(done, total) {
+                const every = Math.max(1, Math.ceil(total / 10));
+                if (!ended && (done === total || done % every === 0)) progressBubbleView.append(`${label} ${done}/${total}`, "record");
+            },
+            end(summary, ownLabel = summary) {
+                if (ended) return;
+                ended = true;
+                jobBubbles.open -= 1;
+                if (jobBubbles.open === 0 && jobBubbles.ownsView) {
+                    jobBubbles.ownsView = false;
+                    progressBubbleView.finish(summary, ownLabel);
+                } else {
+                    progressBubbleView.append(ownLabel, "record");
+                }
+            }
+        };
+    }
 
     progressBubbleView.reducedMotion.addEventListener("change", (event) => {
         if (event.matches) {
@@ -1985,7 +2733,7 @@ Rules:
         if (progress.running && !normalRunActive) {
             normalRunActive = true;
             progressBubbleView.begin();
-            progressBubbleView.append(`Normal maps · ${progress.total - progress.settled} to go`, "record");
+            progressBubbleView.append(`Render maps · ${progress.total - progress.settled} to go`, "record");
         }
         if (outcome && (outcome.type === "success" || outcome.type === "failure")) {
             progressBubbleView.append(`${outcome.type === "success" ? "Normal map" : "Failed"} ${progress.settled}/${progress.total}`, "record");
@@ -1993,7 +2741,7 @@ Rules:
         if (!progress.running && normalRunActive) {
             normalRunActive = false;
             const status = progress.state === "stopped" ? "Paused" : progress.errors ? "Errors" : "Done";
-            progressBubbleView.finish(`${status} · ${progress.settled}/${progress.total} normal maps`, `${status} · ${progress.settled}/${progress.total}`);
+            progressBubbleView.finish(`${status} · ${progress.settled}/${progress.total} render maps`, `${status} · ${progress.settled}/${progress.total}`);
         }
     }
 
@@ -2511,6 +3259,7 @@ Rules:
         }
         app.exportingNormalMaps = true;
         button.disabled = true;
+        const job = startJobBubble("Godot ZIP export");
         setButtonBusy(button, true, "Preparing Godot ZIP");
         setNormalExportStatus(`Preparing ${items.length} Godot texture folder(s)…`, "pending");
         updateActionAvailability();
@@ -2525,48 +3274,14 @@ Rules:
                     aoUrl: normalMap ? normalMap.aoUrl : null,
                     readAlbedo: () => albedoPngBytes(item)
                 };
-            }), { maps: currentGodotMapChoices() });
+            }), { maps: currentGodotMapChoices(), onItem: (done, total) => job.step(done, total) });
             downloadBytes(bytes, filename, "application/zip");
+            void keepExport(bytes, filename);
             setNormalExportStatus(`Downloaded ${filename} with ${items.length} texture folder(s).`, "success");
+            job.end(`Godot ZIP export done · ${items.length} folder(s)`, "Godot ZIP export done");
         } catch (error) {
+            job.end(`Godot ZIP export failed: ${error.message || error}`, "Godot ZIP export failed");
             setNormalExportStatus(`Could not export for Godot: ${error.message || error}`, "error");
-        } finally {
-            app.exportingNormalMaps = false;
-            setButtonBusy(button, false);
-            updateActionAvailability();
-        }
-    }
-
-    async function exportNormalMaps(items, button, asZip) {
-        if (app.exportingNormalMaps) return;
-        const available = items.filter((item) => validNormalMapForItem(item));
-        if (!available.length) {
-            setNormalExportStatus("No generated normal maps are available for this selection.", "warning");
-            return;
-        }
-        app.exportingNormalMaps = true;
-        button.disabled = true;
-        setButtonBusy(button, true, asZip ? "Preparing normal-map ZIP" : "Preparing normal-map PNG");
-        setNormalExportStatus(`Preparing ${available.length} normal-map export(s)…`, "pending");
-        updateActionAvailability();
-        try {
-            if (asZip) {
-                const bytes = await createNormalMapZip(available.map((item) => ({
-                    path: item.path,
-                    normalMap: validNormalMapForItem(item)
-                })));
-                downloadBytes(bytes, "normal-maps.zip", "application/zip");
-                setNormalExportStatus(`Downloaded normal-maps.zip with ${available.length} map(s).`, "success");
-            } else {
-                const item = available[0];
-                const normalMap = validNormalMapForItem(item);
-                const bytes = await fetchNormalMapPng(normalMap.normalUrl);
-                const filename = normalMapFilename(item.path);
-                downloadBytes(bytes, filename, "image/png");
-                setNormalExportStatus(`Downloaded ${filename}.`, "success");
-            }
-        } catch (error) {
-            setNormalExportStatus(`Could not export normal map(s): ${error.message || error}`, "error");
         } finally {
             app.exportingNormalMaps = false;
             setButtonBusy(button, false);
@@ -2772,6 +3487,7 @@ Rules:
         if (!window.confirm(`Move ${paths.length} selected image(s) into _rejected, preserving their relative paths? No files will be permanently deleted.`)) return;
 
         app.movingRejected = true;
+        const job = startJobBubble("Move to _rejected");
         setButtonBusy(elements.moveSelectedRejected, true, "Moving selected images to _rejected");
         setRejectionStatus("Moving selected images and verifying destination copies…", "pending");
         updateActionAvailability();
@@ -2786,7 +3502,9 @@ Rules:
             for (const error of result.persistenceErrors) report.push(`Could not save ${error.store}: ${error.message}`);
             const hasErrors = failed.length > 0 || result.persistenceErrors.length > 0;
             setRejectionStatus(report.join("\n"), hasErrors ? "error" : "success");
+            job.end(`${hasErrors ? "Finished with errors" : "Done"} · ${moved.length}/${paths.length} moved`, hasErrors ? "Move errors" : "Move done");
         } catch (error) {
+            job.end(`Move failed: ${error.message}`, "Move failed");
             setRejectionStatus(`Move operation failed: ${error.message}. Source images were not intentionally removed.`, "error");
         } finally {
             app.movingRejected = false;
@@ -2832,6 +3550,7 @@ Rules:
         app.movingRejected = true;
         updateActionAvailability();
         setRejectionStatus("Deleting…", "pending");
+        const job = startJobBubble("Delete images");
         try {
             const result = await directoryCatalog.deleteImages(paths);
             const gone = new Set(result.outcomes.filter((outcome) => outcome.deleted).map((outcome) => outcome.path));
@@ -2845,8 +3564,11 @@ Rules:
             for (const error of result.persistenceErrors) report.push(`Could not save ${error.store}: ${error.message}`);
             const mapError = await deleteNormalMaps(result.outcomes.flatMap((outcome) => outcome.runIds || []));
             if (mapError) report.push(`The generated normal maps could not be removed: ${mapError}`);
-            setRejectionStatus(report.join("\n"), gone.size < paths.length || result.persistenceErrors.length || mapError ? "error" : "success");
+            const hasErrors = gone.size < paths.length || result.persistenceErrors.length || mapError;
+            setRejectionStatus(report.join("\n"), hasErrors ? "error" : "success");
+            job.end(`${hasErrors ? "Finished with errors" : "Done"} · ${gone.size}/${paths.length} deleted`, hasErrors ? "Delete errors" : "Delete done");
         } catch (error) {
+            job.end(`Delete failed: ${error.message}`, "Delete failed");
             setRejectionStatus(`Delete failed: ${error.message}`, "error");
         } finally {
             app.movingRejected = false;
@@ -3315,6 +4037,7 @@ Rules:
             if (lossDetails.length && window.confirm && !window.confirm(`Rescanning or changing folders will discard ${lossDetails.join(" and ")}. Saved catalog metadata will remain unchanged. Continue?`)) return false;
 
             const previousHandle = directoryCatalog.handle;
+            const job = startJobBubble("Folder scan");
             this.loadingDirectory = true;
             elements.openFolder.disabled = true;
             elements.restoreFolder.disabled = true;
@@ -3360,8 +4083,10 @@ Rules:
                 } catch (error) {
                     setFolderStatus(`Scanned ${items.length} image file(s), but catalog.json could not be saved: ${error.message}. Source images were not changed.`, "error");
                 }
+                job.end(`Folder scan done · ${items.length} file(s)`, "Folder scan done");
                 return true;
             } catch (error) {
+                job.end(`Folder scan failed: ${error.message}`, "Folder scan failed");
                 elements.folderName.textContent = directoryCatalog.handle ? directoryCatalog.handle.name : "No folder selected";
                 setFolderStatus(`Could not scan ${handle.name || "the selected folder"}: ${error.message}`, "error");
                 return false;
@@ -3382,6 +4107,7 @@ Rules:
 
             this.persist();
             elements.testConnection.disabled = true;
+            const job = startJobBubble("LM Studio check");
             setButtonBusy(elements.testConnection, true, "Checking LM Studio connection");
             updateActionAvailability();
             setNotice(elements.connectionMessage, `Checking ${baseUrl}…`, "pending");
@@ -3418,6 +4144,8 @@ Rules:
             } catch (error) {
                 setNotice(elements.connectionMessage, describeConnectionFailure(error, baseUrl), "error");
             } finally {
+                const failed = elements.connectionMessage.classList.contains("error");
+                job.end(failed ? "LM Studio check failed" : "LM Studio check done", failed ? "LM Studio check failed" : "LM Studio check done");
                 elements.testConnection.disabled = app.probing;
                 setButtonBusy(elements.testConnection, false);
                 updateActionAvailability();
@@ -3546,6 +4274,71 @@ Rules:
     elements.generateNormalAll.addEventListener("click", () => {
         queueForNormalGeneration(directoryCatalog.items.filter((item) => item.supported));
     });
+    elements.cropToggle.addEventListener("click", () => cropController.toggle());
+    elements.cropReset.addEventListener("click", () => cropController.resetRect());
+    elements.cropGenerate.addEventListener("click", () => void cropController.generate());
+    elements.seamlessMethod.addEventListener("change", () => {
+        cropController.discardMaps();
+        cropController.render();
+    });
+    elements.seamlessStone.addEventListener("change", () => {
+        cropController.discardMaps();
+        cropController.render();
+    });
+    elements.tileToggle.addEventListener("click", () => {
+        cropController.tileShown = !cropController.tileShown;
+        // With an edited result at hand, the tile check shows that result; the source can still be picked by hand.
+        if (cropController.tileShown && cropController.maps) elements.tileSource.value = "result";
+        cropController.render();
+    });
+    elements.tileSource.addEventListener("change", () => void cropController.updateTile());
+    elements.cropExport.addEventListener("click", () => void cropController.exportZip(elements.cropExport));
+    elements.cropReplace.addEventListener("click", () => void cropController.replaceOriginal());
+    elements.replaceConfirm.addEventListener("click", () => answerReplacement(true));
+    elements.replaceCancel.addEventListener("click", () => answerReplacement(false));
+    elements.replaceDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        answerReplacement(false);
+    });
+    elements.cropOverlay.addEventListener("pointerdown", (event) => {
+        const handle = event.target.closest ? event.target.closest(".crop-handle") : null;
+        if (!handle) return;
+        event.preventDefault();
+        cropController.dragEdge = handle.dataset.edge;
+        handle.setPointerCapture(event.pointerId);
+    });
+    elements.cropOverlay.addEventListener("pointermove", (event) => cropController.dragTo(event));
+    const endCropDrag = () => {
+        cropController.dragEdge = "";
+    };
+    elements.cropOverlay.addEventListener("pointerup", endCropDrag);
+    elements.cropOverlay.addEventListener("pointercancel", endCropDrag);
+    elements.detailPreview.addEventListener("load", () => cropController.syncOverlay());
+    // Normal, height and AO appear or disappear as their maps load; the viewer follows that.
+    if (typeof MutationObserver !== "undefined") {
+        const mapFrameObserver = new MutationObserver(() => viewer.apply());
+        for (const frame of [elements.detailNormalPreviewFrame, elements.detailHeightPreviewFrame, elements.detailAoPreviewFrame]) {
+            mapFrameObserver.observe(frame, { attributes: true, attributeFilter: ["hidden"] });
+        }
+    }
+    for (const button of elements.viewerViewButtons) {
+        button.addEventListener("click", () => {
+            viewer.view = button.dataset.view;
+            viewer.apply();
+        });
+    }
+    for (const button of elements.viewerSetButtons) {
+        button.addEventListener("click", () => {
+            viewer.set = button.dataset.set;
+            viewer.apply();
+        });
+    }
+    elements.viewerMode.addEventListener("click", () => {
+        viewer.mode = viewer.mode === "side" ? "single" : "side";
+        viewer.apply();
+    });
+    if (window.ResizeObserver) new ResizeObserver(() => cropController.syncOverlay()).observe(elements.detailPreview.parentElement);
+    window.addEventListener("resize", () => cropController.syncOverlay());
     elements.exportGodotDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;
@@ -3583,7 +4376,7 @@ Rules:
     elements.clearSelection.addEventListener("click", () => galleryView.clearSelection());
     elements.exportCsv.addEventListener("click", exportCatalogCsv);
     // The two settings menus lie on top of the page: only one is open, and a click elsewhere or Escape closes it.
-    const toolMenus = [elements.connectionSettings, elements.settingsPanel, elements.batchPresetSettings];
+    const toolMenus = [elements.connectionSettings, elements.settingsPanel, elements.batchPresetSettings, elements.exportHistoryMenu];
     document.addEventListener("click", (event) => {
         for (const menu of toolMenus) {
             if (menu.open && !menu.contains(event.target)) menu.open = false;
@@ -3609,24 +4402,25 @@ Rules:
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
         if (item) galleryView.setItemSelected(item, elements.detailSelect.checked);
     });
-    elements.copyFilename.addEventListener("click", async () => {
-        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath);
-        if (!item) return;
+    let copyPathTimer = 0;
+    elements.detailFilename.addEventListener("click", async () => {
+        const path = detailPanel.currentPath;
+        if (!path) return;
         try {
-            await navigator.clipboard.writeText(item.fileName);
-            setFolderStatus(`Copied filename: ${item.fileName}`, "success");
+            await navigator.clipboard.writeText(path);
+            elements.copyPathHint.textContent = "Copied";
         } catch (error) {
-            setFolderStatus("Clipboard access is unavailable in this browser context.", "warning");
+            elements.copyPathHint.textContent = "Copy failed";
         }
+        clearTimeout(copyPathTimer);
+        copyPathTimer = setTimeout(() => {
+            elements.copyPathHint.textContent = "";
+        }, 1500);
     });
     elements.reanalyzeDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;
         queueForAnalysis([item]);
-    });
-    elements.exportNormalMap.addEventListener("click", () => {
-        const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && validNormalMapForItem(candidate));
-        if (item) void exportNormalMaps([item], elements.exportNormalMap, false);
     });
     elements.renderNormalMap.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
@@ -3647,6 +4441,20 @@ Rules:
     elements.deleteNormalPreset.addEventListener("click", removeNormalPreset);
     elements.exportNormalPresets.addEventListener("click", exportCustomNormalPresets);
     document.addEventListener("keydown", (event) => {
+        // Ctrl+F focuses the catalog search. When the cursor is already in that field, the browser's own search opens.
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLocaleLowerCase() === "f") {
+            if (document.activeElement === elements.gallerySearch) return;
+            event.preventDefault();
+            elements.gallerySearch.focus();
+            elements.gallerySearch.select();
+            return;
+        }
+        // Esc leaves the search field and keeps the detail view open.
+        if (event.key === "Escape" && event.target === elements.gallerySearch) {
+            event.preventDefault();
+            elements.gallerySearch.blur();
+            return;
+        }
         const openMenu = event.key === "Escape" && toolMenus.find((menu) => menu.open);
         if (openMenu) {
             event.preventDefault();
@@ -3688,6 +4496,12 @@ Rules:
         event.preventDefault();
         if (detailOpen) galleryView.focusItem(navigable[next]);
         else galleryView.focusCard(navigable[next]);
+    });
+    window.addEventListener("pagehide", () => {
+        if (!navigator.sendBeacon) return;
+        const json = (value) => new Blob([JSON.stringify(value)], { type: "application/json" });
+        if (cropController.generation) navigator.sendBeacon(helperUrl("/api/cancel"), json({ jobId: cropController.generation.jobId }));
+        if (cropController.pendingRunId) navigator.sendBeacon(helperUrl("/api/delete-runs"), json({ runIds: [cropController.pendingRunId] }));
     });
     window.addEventListener("beforeunload", (event) => {
         const hasPendingCandidates = directoryCatalog.items.some((item) => item.candidate);

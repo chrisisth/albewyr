@@ -4,13 +4,20 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 - **Catalog** a folder of textures and sprites. A local vision model in [LM Studio](https://lmstudio.ai/) describes, tags and rates each image.
 - **Check quality** without a model: unreadable, tiny, blank or near-duplicate images.
-- **Generate normal maps** with [DeepBump](https://github.com/HugoTini/DeepBump), tune the settings side by side, and export PNG or ZIP.
+- **Generate normal, height and AO maps** with [DeepBump](https://github.com/HugoTini/DeepBump), tune the settings side by side.
+- **Export to Zip** as Godot texture folders, choosing the maps to include.
+- **Crop**, check seamless tiling in a 3×3 view, and keep an export history.
+- **Keyboard:** Ctrl+S saves, Ctrl+E exports, arrow keys move between images, Esc closes.
 
 ## Screenshots
 
-The catalog with its filters and actions:
+The catalog overview:
 
-![Catalog view with a grid of textures and their normal maps](docs/images/catalog.png)
+![Catalog overview with a row of textures and their status](docs/images/catalog-overview.png)
+
+The detail view with the export and render settings:
+
+![Selected asset with export, save and render map settings](docs/images/catalog-detail.png)
 
 Review the suggestions of a re-analysis field by field:
 

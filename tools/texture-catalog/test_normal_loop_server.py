@@ -385,6 +385,54 @@ class DeepBumpSmokeTests(unittest.TestCase):
                 self.assertEqual(normal.size, (256, 256))
 
 
+class StoreMapsTests(unittest.TestCase):
+    def _png(self, size: tuple[int, int], color: tuple[int, int, int]) -> str:
+        buffer = io.BytesIO()
+        Image.new("RGB", size, color).save(buffer, format="PNG")
+        return base64.b64encode(buffer.getvalue()).decode()
+
+    def _payload(self, run_id: str, **overrides: object) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "runId": run_id,
+            "filename": "Rock Trail.png",
+            "parameters": {},
+            "normal": self._png((8, 6), (128, 128, 255)),
+            "height": self._png((8, 6), (90, 90, 90)),
+            "ao": self._png((8, 6), (255, 255, 255)),
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_stores_three_maps_as_one_round_and_refuses_a_second_write(self) -> None:
+        run_id = "3f1c2a64-6f0e-4d8a-9a52-0b7c1e2d4f10"
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir) / "normal-loop-output"
+            stored = helper.store_maps(self._payload(run_id), root)
+            self.assertEqual(stored["normalUrl"], f"/normal-loop-output/{run_id}/round-01/normal.png")
+            round_dir = root / run_id / "round-01"
+            for name in ("normal.png", "height.png", "ao.png", "round.json"):
+                self.assertTrue((round_dir / name).is_file(), name)
+            self.assertEqual(sorted(path.name for path in (root / run_id).iterdir()), ["round-01"])
+            with self.assertRaises(helper.RequestError):
+                helper.store_maps(self._payload(run_id), root)
+
+    def test_rejects_bad_maps_without_leaving_a_run(self) -> None:
+        run_id = "7a9d0c11-2b3e-4f5a-8b6c-1d2e3f4a5b6c"
+        jpeg = io.BytesIO()
+        Image.new("RGB", (8, 6), (1, 2, 3)).save(jpeg, format="JPEG")
+        cases = (
+            self._payload(run_id, height=base64.b64encode(jpeg.getvalue()).decode()),
+            self._payload(run_id, ao=self._png((4, 4), (255, 255, 255))),
+            self._payload(run_id, normal="not base64!"),
+        )
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir) / "normal-loop-output"
+            for payload in cases:
+                with self.assertRaises(helper.RequestError):
+                    helper.store_maps(payload, root)
+            self.assertFalse((root / run_id).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -398,3 +446,26 @@ class AmbientOcclusionTests(unittest.TestCase):
         ImageDraw.Draw(groove).line((32, 0, 32, 63), fill=0, width=4)
         groove_ao = helper.compute_ao(groove)
         self.assertLess(groove_ao.getpixel((31, 32)), groove_ao.getpixel((2, 2)))
+
+
+class ExportHistoryTests(unittest.TestCase):
+    def test_save_list_and_delete_stay_inside_the_export_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir) / "exports"
+            zip_bytes = b"PK\x03\x04" + b"0" * 32
+            saved = helper.save_export({"name": "Rock Trail/godot.zip", "zipBase64": base64.b64encode(zip_bytes).decode()}, root)
+            self.assertTrue(saved["id"].endswith("_Rock_Trail_godot.zip"))
+            listed = helper.list_exports(root)["exports"]
+            self.assertEqual([entry["id"] for entry in listed], [saved["id"]])
+            self.assertEqual((root / saved["id"]).read_bytes(), zip_bytes)
+            self.assertEqual(helper.delete_export(saved["id"], root), {"id": saved["id"], "deleted": True})
+            self.assertEqual(helper.list_exports(root)["exports"], [])
+
+    def test_rejects_non_zip_data_and_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            root = Path(temporary_dir) / "exports"
+            with self.assertRaises(helper.RequestError):
+                helper.save_export({"name": "x.zip", "zipBase64": base64.b64encode(b"not a zip").decode()}, root)
+            for bad_id in ("../secret.zip", "20261223-203700-abc123_../../x.zip", "x.zip", None):
+                with self.assertRaises(helper.RequestError):
+                    helper.delete_export(bad_id, root)

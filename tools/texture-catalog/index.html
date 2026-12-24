@@ -46,6 +46,15 @@
                         <span id="model-hint" class="field-hint">Models come from the OpenAI-compatible /v1/models endpoint.</span>
                     </div>
                 </details>
+                <details id="export-history-menu" class="export-history-menu tool-menu">
+                    <summary title="ZIP exports kept by the local helper. Download or delete them here">
+                        <span>Export history</span>
+                    </summary>
+                    <div class="export-history-body">
+                        <output id="export-history-status" class="field-hint" role="status" aria-live="polite" hidden></output>
+                        <ul id="export-history-list" class="export-history-list"></ul>
+                    </div>
+                </details>
                 <details id="settings-panel" class="settings-panel tool-menu">
                     <summary title="Prompt, language, concurrency and image size for the analysis">
                         <span>Analysis settings</span>
@@ -122,14 +131,14 @@
                         </div>
                     </div>
                 </details>
-                <a class="button subtle" href="normal-loop.html" title="Compare normal-map settings on a single image">Normal-map tuning</a>
+                <a class="button subtle" href="normal-loop.html" title="Compare render map settings on a single image">Render map tuning</a>
             </div>
         </header>
 
         <div id="browser-notice" class="notice warning" role="status" hidden></div>
         <main id="main-content" class="main-content">
             <div class="workspace-tools">
-                <div class="job-controls" aria-label="Selection, image quality, analysis, and normal-map actions">
+                <div class="job-controls" aria-label="Selection, quality check, AI analysis, and render map actions">
                     <fieldset class="action-group group-selection">
                         <legend>Selection</legend>
                         <label class="select-all" for="select-all-shown"><input id="select-all-shown" title="Select every image that matches the current search and filters" type="checkbox" disabled><span>Select all shown</span></label>
@@ -151,14 +160,14 @@
                         <button id="reanalyze-all" title="Analyze every image again. New results wait for your review" class="button" type="button" disabled>Re-analyze all</button>
                     </fieldset>
                     <fieldset class="action-group group-normal">
-                        <legend>Normal maps</legend>
+                        <legend>Render maps</legend>
                             <label class="batch-preset" for="batch-preset-select"><span>Preset</span><select id="batch-preset-select" title="Parameters for Generate selected, Generate all and Start"></select></label>
                             <details id="batch-preset-settings" class="batch-preset-settings">
                                 <summary title="Show the values of this preset">Settings</summary>
                                 <ul id="batch-preset-values"></ul>
                             </details>
-                        <button id="generate-normal-selected" title="Create normal maps for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
-                        <button id="generate-normal-all" title="Create normal maps for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
+                        <button id="generate-normal-selected" title="Render maps (normal, height, AO) for the selected images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate selected</button>
+                        <button id="generate-normal-all" title="Render maps (normal, height, AO) for all images with this preset. Existing maps are replaced" class="button" type="button" disabled>Generate all</button>
                         <div class="split-export">
                             <button id="export-godot-textures" title="Download the selected images as Godot texture folders in one ZIP" class="button" type="button" disabled>Export to Zip</button>
                             <details class="godot-map-options">
@@ -175,7 +184,7 @@
                     </fieldset>
                     <fieldset class="action-group group-run">
                         <legend>Run</legend>
-                        <button id="job-toggle" title="Stop the running job, or resume it. With nothing waiting, creates missing normal maps (selection, else all)" class="button primary" type="button" disabled>Start / Resume</button>
+                        <button id="job-toggle" title="Stop the running job, or resume it. With nothing waiting, creates missing render maps (selection, else all)" class="button primary" type="button" disabled>Start / Resume</button>
                         <output id="job-status" class="job-status" aria-live="polite">Idle</output>
                     </fieldset>
                 </div>
@@ -234,7 +243,8 @@
                 <div class="browse-controls" aria-label="Browse and filter catalog">
                     <label class="search-field" for="gallery-search">
                         <span>Search</span>
-                        <input id="gallery-search" title="Searches name, description, tags, category and material" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
+                        <input id="gallery-search" title="Searches name, description, tags, category and material. Ctrl+F focuses this field" type="search" placeholder="Name, description, tags, category, material" autocomplete="off" spellcheck="false">
+                        <small class="search-hint" aria-hidden="true">Ctrl+F</small>
                     </label>
                     <label class="filter-field" for="status-filter">
                         <span>Status</span>
@@ -304,8 +314,8 @@
                         <div>
                             <p class="eyebrow">Selected asset</p>
                             <h2 id="detail-heading">Image details</h2>
-                            <p id="detail-filename" class="detail-filename"></p>
-                            <p class="shortcut-hint">Ctrl+S Save · Ctrl+E Export to Zip · Arrow keys move between images · Enter opens · Esc Close</p>
+                            <p class="detail-filename-line"><button id="detail-filename" class="detail-filename detail-filename-copy" type="button" title="Click to copy the relative path"></button> <span id="copy-path-hint" class="copy-path-hint" role="status" aria-live="polite"></span></p>
+                            <p class="shortcut-hint">Ctrl+F Search · Ctrl+S Save · Ctrl+E Export to Zip · Arrow keys move between images · Enter opens · Esc Close</p>
                             <label class="detail-select-label" for="detail-select"><input id="detail-select" type="checkbox" disabled> Select this image</label>
                         </div>
                         <div class="detail-header-actions">
@@ -330,38 +340,83 @@
                     </header>
                     <div class="detail-layout">
                         <section class="detail-preview-column" aria-label="Source and generated normal-map previews">
-                            <div class="detail-preview-stack">
-                                <div class="detail-preview-block">
+                            <div class="viewer-controls" aria-label="Preview options">
+                                <div class="viewer-group" role="group" aria-label="Show">
+                                    <button type="button" class="button viewer-view" data-view="texture" aria-pressed="true">Texture</button>
+                                    <button type="button" class="button viewer-view" data-view="normal" aria-pressed="false" disabled>Normal</button>
+                                    <button type="button" class="button viewer-view" data-view="height" aria-pressed="false" disabled>Height</button>
+                                    <button type="button" class="button viewer-view" data-view="ao" aria-pressed="false" disabled>AO</button>
+                                </div>
+                                <div id="viewer-set" class="viewer-group" role="group" aria-label="Image set" hidden>
+                                    <button type="button" class="button viewer-set" data-set="catalog" aria-pressed="true">Original</button>
+                                    <button type="button" class="button viewer-set" data-set="result" aria-pressed="false">Result</button>
+                                </div>
+                                <button id="viewer-mode" type="button" class="button" aria-pressed="false" title="Show up to four images next to each other">Side by side</button>
+                            </div>
+                            <div id="viewer-stack" class="detail-preview-stack" data-mode="single" data-view="texture">
+                                <div class="detail-preview-block" data-view="texture">
                                     <span class="detail-preview-label">Source texture</span>
                                     <div class="detail-preview-frame">
                                         <img id="detail-preview" class="detail-preview" alt="">
                                         <div id="detail-preview-status" class="detail-preview-status" role="status" aria-live="polite" aria-busy="false" hidden></div>
+                                        <div id="crop-overlay" class="crop-overlay" hidden>
+                                            <div id="crop-box" class="crop-box">
+                                                <span class="crop-handle crop-handle-left" data-edge="left" aria-hidden="true"></span>
+                                                <span class="crop-handle crop-handle-right" data-edge="right" aria-hidden="true"></span>
+                                                <span class="crop-handle crop-handle-top" data-edge="top" aria-hidden="true"></span>
+                                                <span class="crop-handle crop-handle-bottom" data-edge="bottom" aria-hidden="true"></span>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
-                                <div id="detail-normal-preview-frame" class="detail-preview-block" hidden>
+                                <div id="detail-normal-preview-frame" class="detail-preview-block" data-view="normal" hidden>
                                     <span class="detail-preview-label">Generated normal map</span>
                                     <div class="detail-preview-frame">
                                         <img id="detail-normal-preview" class="detail-preview" alt="">
                                         <output id="detail-normal-preview-status" class="detail-preview-status" role="status" aria-live="polite" hidden></output>
                                     </div>
                                 </div>
-                                <div id="detail-height-preview-frame" class="detail-preview-block" hidden>
+                                <div id="detail-height-preview-frame" class="detail-preview-block" data-view="height" hidden>
                                     <span class="detail-preview-label">Height map</span>
                                     <div class="detail-preview-frame">
                                         <img id="detail-height-preview" class="detail-preview" alt="">
                                     </div>
                                 </div>
-                                <div id="detail-ao-preview-frame" class="detail-preview-block" hidden>
+                                <div id="detail-ao-preview-frame" class="detail-preview-block" data-view="ao" hidden>
                                     <span class="detail-preview-label">Ambient occlusion</span>
                                     <div class="detail-preview-frame">
                                         <img id="detail-ao-preview" class="detail-preview" alt="">
                                     </div>
                                 </div>
                             </div>
+                            <div id="crop-maps" class="detail-preview-stack" data-mode="single" data-view="texture" hidden></div>
+                            <section class="crop-panel" aria-label="Crop selection">
+                                <div class="crop-controls">
+                                    <button id="crop-toggle" title="Show a frame on the source texture and drag its edges" class="button" type="button" aria-pressed="false">Select crop</button>
+                                    <button id="crop-reset" title="Return the frame to the full image" class="button" type="button" disabled>Reset crop</button>
+                                    <label class="seamless-method"><span>Processing</span><select id="seamless-method" title="Seamless method applied before the maps are generated">
+                                        <option value="none">No processing</option>
+                                        <option value="2">No. 1 Scattered edges</option>
+                                        <option value="3">No. 2 Smoothed copies of all sides</option>
+                                        <option value="1">No. 3 Smoothed collage</option>
+                                        <option value="4">No. 4 Restoring frame</option>
+                                        <option value="4a">No. 4-A Small stones</option>
+                                        <option value="4b">No. 4-B Grass</option>
+                                    </select></label>
+                                    <label class="seamless-stone" id="seamless-stone-field" hidden><span>Stone diameter (px)</span><input id="seamless-stone" type="number" min="2" max="400" value="20"></label>
+                                    <button id="crop-generate" title="Process the crop (or the whole image) and generate normal, height and AO maps from the result" class="button" type="button" disabled>Generate maps</button>
+                                    <button id="crop-export" title="Download the result and its maps as a Godot ZIP" class="button" type="button" disabled>Export crop ZIP</button>
+                                    <button id="tile-toggle" title="Show the image 3 by 3 to check the seams" class="button" type="button" aria-pressed="false">Tile check 3×3</button>
+                                    <span class="replace-group"><button id="crop-replace" title="Overwrite this image file and its maps with the processed result, after two confirmations" class="button danger" type="button" disabled>Replace original</button></span>
+                                </div>
+                                <output id="crop-status" class="field-hint" role="status" aria-live="polite" hidden></output>
+                                <div id="tile-panel" class="tile-panel" hidden>
+                                    <label class="tile-source"><span>Tile</span><select id="tile-source"><option value="source">Source image</option><option value="result">Processed result</option></select></label>
+                                    <div id="tile-view" class="tile-view" role="img" aria-label="Image repeated three by three to check the seams"></div>
+                                </div>
+                            </section>
                             <div class="detail-actions">
-                                <button id="copy-filename" title="Copy the file name to the clipboard" class="button" type="button">Copy filename</button>
                                 <button id="reanalyze-detail" title="Let the vision model analyze this image again" class="button" type="button">Re-analyze image</button>
-                                <button id="export-normal-map" title="Download this normal map as PNG" class="button" type="button" disabled>Export normal PNG</button>
                                 <button id="delete-detail" title="Delete this file for good, after a confirmation" class="button danger" type="button">Delete image</button>
                             </div>
                         </section>
@@ -393,7 +448,7 @@
                                 </div>
                             </section>
                             <header class="normal-map-tuning-header">
-                                <h3 id="normal-map-tuning-heading">Normal-map settings</h3>
+                                <h3 id="normal-map-tuning-heading">Render map settings</h3>
                                 <span class="field-hint">Default values</span>
                             </header>
                             <section class="normal-map-tuning" aria-labelledby="normal-map-tuning-heading">
@@ -543,6 +598,14 @@
             <div class="delete-dialog-actions">
                 <button id="delete-cancel" class="button" type="button">No, keep</button>
                 <button id="delete-confirm" class="button danger" type="button">Yes, delete</button>
+            </div>
+        </dialog>
+
+        <dialog id="replace-dialog" class="delete-dialog" aria-labelledby="replace-message">
+            <p id="replace-message"></p>
+            <div class="delete-dialog-actions">
+                <button id="replace-cancel" class="button" type="button">No, keep the original</button>
+                <button id="replace-confirm" class="button danger" type="button">Continue</button>
             </div>
         </dialog>
 
