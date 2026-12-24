@@ -19,14 +19,6 @@ A seamless result checked in the 3×3 tile view:
 
 ![Processed texture repeated three by three to check the seams](docs/images/catalog-tile-check.png)
 
-Review the suggestions of a re-analysis field by field:
-
-![Re-analysis review comparing saved values with new suggestions](docs/images/re-analysis-review.png)
-
-Adjust a normal map with presets and parameters:
-
-![Source texture and generated normal map next to the preset and parameter settings](docs/images/normal-map-presets.png)
-
 ## What you need
 
 - A recent Chrome or Edge (the app uses the File System Access API).
