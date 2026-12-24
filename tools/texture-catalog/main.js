@@ -1329,7 +1329,6 @@ Rules:
             }
             for (const button of elements.viewerSetButtons) button.setAttribute("aria-pressed", String(button.dataset.set === this.set));
             elements.viewerMode.setAttribute("aria-pressed", String(this.mode === "side"));
-            elements.viewerMode.textContent = this.mode === "side" ? "Single image" : "Side by side";
             cropController.syncOverlay();
         }
     };
@@ -1658,17 +1657,23 @@ Rules:
 
         fitTileView() {
             const view = elements.tileView;
-            if (!view || view.hidden) return;
-            const top = view.getBoundingClientRect().top;
-            const room = Math.max(60, Math.floor(window.innerHeight - top - 16));
-            view.style.setProperty("--tile-max-h", `${room}px`);
-            const column = view.closest(".detail-preview-column");
-            if (column && window.matchMedia("(min-width: 901px)").matches) {
-                const ratio = Number(view.style.getPropertyValue("--tile-ratio")) || 1;
-                const half = (column.clientWidth - 8) / 2;
-                const frame = Math.max(120, Math.min(400, Math.floor(half / ratio), room - 24));
-                column.style.setProperty("--frame-h", `${frame}px`);
+            if (!view) return;
+            if (!view.hidden) {
+                const top = view.getBoundingClientRect().top;
+                view.style.setProperty("--tile-max-h", `${Math.max(60, Math.floor(window.innerHeight - top - 16))}px`);
             }
+            const column = elements.detailPreview.closest(".detail-preview-column");
+            if (!column || !window.matchMedia("(min-width: 901px)").matches) return;
+            // The frame height is the same with the tile check open or closed, so the buttons below do not move.
+            const stack = column.querySelector(".detail-preview-stack:not([hidden])") || elements.detailPreview.parentElement;
+            const room = Math.max(60, Math.floor(window.innerHeight - stack.getBoundingClientRect().top - 16));
+            const image = elements.detailPreview;
+            const ratio = view.hidden
+                ? (image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1)
+                : Number(view.style.getPropertyValue("--tile-ratio")) || 1;
+            const half = (column.clientWidth - 8) / 2;
+            const frame = Math.max(120, Math.min(400, Math.floor(half / ratio), room - 24));
+            column.style.setProperty("--frame-h", `${frame}px`);
         },
 
         syncOverlay() {
@@ -4388,6 +4393,7 @@ Rules:
     });
     if (window.ResizeObserver) new ResizeObserver(() => cropController.syncOverlay()).observe(elements.detailPreview.parentElement);
     window.addEventListener("resize", () => { cropController.syncOverlay(); cropController.fitTileView(); });
+    elements.detailPreview.addEventListener("load", () => cropController.fitTileView());
     elements.exportGodotDetail.addEventListener("click", () => {
         const item = directoryCatalog.items.find((candidate) => candidate.path === detailPanel.currentPath && candidate.supported);
         if (!item) return;
