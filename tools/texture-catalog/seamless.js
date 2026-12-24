@@ -163,21 +163,28 @@ function collageHorizontal(image) {
     return out;
 }
 
-// No. 2: one overlap strip at the left edge, mixed with the right edge. Column 0 takes the last column, so the wrap
-// join is continuous. Every pixel comes entirely from one of the two. A ramp t runs from 0 to 1 across the strip, and a smoothed noise field moves the
-// boundary, so the strip frays instead of forming a straight line. The rest of the image stays unchanged.
+// No. 2 (img2texture style): the result is smaller by the overlap o. For x < o the output mixes the original at x
+// (candidate A) with the original at w - o + x (candidate B). A ramp t runs from 0 at x = 0 to 1 at x = o - 1, and
+// a smoothed noise field moves the boundary, so every pixel comes entirely from one candidate. Columns from o on
+// are the original. Column 0 is then the column that follows the last output column, so the join is continuous.
 function scatteredHorizontal(image, noise) {
     const { width: w, height: h, data } = image;
-    const out = cloneImage(image);
     const overlap = Math.max(2, Math.round(w / 6));
+    if (overlap >= w) throw new RangeError("The image is too narrow for this method.");
+    const outW = w - overlap;
+    const out = createImage(outW, h);
     for (let y = 0; y < h; y++) {
-        for (let x = 0; x < overlap && x < w; x++) {
+        for (let x = 0; x < outW; x++) {
+            const oi = (y * outW + x) * 4;
+            if (x >= overlap) {
+                out.data.set(data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4), oi);
+                continue;
+            }
             const t = x / (overlap - 1);
             const n = noise[y * w + x] * 0.5;
-            if (t + n * 4 * t * (1 - t) > 0.5) continue;
-            const si = (y * w + x) * 4;
-            const src = (y * w + (w - 1 - x)) * 4;
-            out.data.set(data.subarray(src, src + 4), si);
+            const srcX = t + n * 4 * t * (1 - t) > 0.5 ? x : w - overlap + x;
+            const si = (y * w + srcX) * 4;
+            out.data.set(data.subarray(si, si + 4), oi);
         }
     }
     return out;
@@ -211,11 +218,9 @@ function mixPixel(target, source, di, si, a) {
 
 // Runs a horizontal pass, then the same pass on the transposed image for the vertical direction.
 function bothAxes(image, pass, makeNoise) {
-    const noise = makeNoise ? makeNoise(image.width, image.height) : null;
-    let out = pass(image, noise);
-    const transposedNoise = noise ? transposeField(noise, image.width, image.height) : null;
+    let out = pass(image, makeNoise ? makeNoise(image.width, image.height) : null);
     out = transposeImage(out);
-    out = pass(out, transposedNoise);
+    out = pass(out, makeNoise ? makeNoise(out.width, out.height) : null);
     return transposeImage(out);
 }
 

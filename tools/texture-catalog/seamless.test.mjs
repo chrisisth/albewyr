@@ -34,9 +34,13 @@ function seamRatio(img) {
     return Math.max(seamX / h / (interX / (h * (w - 2))), seamY / w / (interY / (w * (h - 3))));
 }
 
-test("every method keeps the size and returns RGBA data of that size", () => {
+test("every method keeps the size, except No. 2 which is smaller by its overlap", () => {
     const src = texture(128, 96);
-    for (const method of ["none", "1", "2", "3", "4", "4a", "4b"]) {
+    const scattered = applySeamless(src, "2");
+    assert.equal(scattered.width, 128 - Math.round(128 / 6), "2 width");
+    assert.equal(scattered.height, 96 - Math.round(96 / 6), "2 height");
+    assert.equal(scattered.data.length, scattered.width * scattered.height * 4, "2 data");
+    for (const method of ["none", "1", "3", "4", "4a", "4b"]) {
         const out = applySeamless(src, method, { stoneDiameter: 12 });
         assert.equal(out.width, 128, method);
         assert.equal(out.height, 96, method);
@@ -88,8 +92,9 @@ test("shift, pad, crop and transpose keep the pixels they should", () => {
     assert.deepEqual(transposeImage(transposeImage(img)).data, img.data);
 });
 
-// No. 2 changes only the edge strips. A single red dot in the middle must stay a single dot, not repeat.
-test("scattered edges keeps the middle unchanged, so a centre dot is not repeated", () => {
+// No. 2 (img2texture style) makes the result smaller by the overlap. A single red dot in the middle must stay a
+// single dot, and the part from the overlap on is the original, pixel for pixel.
+test("scattered edges keeps a centre dot once, and the original from the overlap on", () => {
     const w = 240;
     const h = 240;
     const src = createImage(w, h);
@@ -115,10 +120,13 @@ test("scattered edges keeps the middle unchanged, so a centre dot is not repeate
     const out = applySeamless(src, "2", { seed: 3 });
     assert.equal(countRed(out), countRed(src), "the dot must not be copied into more places");
     const overlap = Math.round(w / 6);
-    for (let y = overlap; y < h - overlap; y++) {
-        for (let x = overlap; x < w - overlap; x++) {
-            const i = (y * w + x) * 4;
-            assert.deepEqual(Array.from(out.data.subarray(i, i + 4)), Array.from(src.data.subarray(i, i + 4)), `pixel ${x},${y} must stay unchanged`);
+    assert.equal(out.width, w - overlap);
+    assert.equal(out.height, h - overlap);
+    for (let y = overlap; y < out.height; y++) {
+        for (let x = overlap; x < out.width; x++) {
+            const i = (y * out.width + x) * 4;
+            const j = (y * w + x) * 4;
+            assert.deepEqual(Array.from(out.data.subarray(i, i + 4)), Array.from(src.data.subarray(j, j + 4)), `pixel ${x},${y} must stay unchanged`);
         }
     }
 });
