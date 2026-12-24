@@ -11,3 +11,6 @@ textures/
 
 __pycache__/
 *.pyc
+
+# Export history of the texture catalog (local ZIP copies)
+tools/texture-catalog/exports/

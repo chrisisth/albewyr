@@ -248,7 +248,6 @@ test("image details, re-render, presets and both exports run", async () => {
     await click("save-normal-preset");
     assert.match($("normal-preset-status").textContent, /Saved custom preset/);
     await click("export-normal-presets");
-    await click("export-normal-map");
     const checkbox = $("gallery-grid").querySelector(".asset-tile-checkbox");
     checkbox.checked = true;
     checkbox.fire("change");
@@ -256,7 +255,7 @@ test("image details, re-render, presets and both exports run", async () => {
     await settle();
     await click("export-godot-textures");
     await click("delete-normal-preset");
-    assert.deepEqual(downloads, ["normal-map-presets.json", "a_normal.png", "godot-textures.zip"]);
+    assert.deepEqual(downloads, ["normal-map-presets.json", "godot-textures.zip"]);
     await click("export-godot-detail");
     assert.equal(downloads.at(-1), "a.zip");
     await click("close-detail");

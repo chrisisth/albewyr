@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import io
 import json
 import math
 import os
@@ -33,6 +34,8 @@ DEEPBUMP = REPO / "tools" / "DeepBump"
 DEEPBUMP_CLI = DEEPBUMP / "cli.py"
 DEEPBUMP_PYTHON = DEEPBUMP / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 OUTPUT_ROOT = HERE / "normal-loop-output"
+EXPORTS_ROOT = HERE / "exports"
+EXPORT_ID_PATTERN = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}_[A-Za-z0-9._-]{1,100}\.zip$")
 PRESETS_FILE = HERE / "normal-presets.json"
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 MAX_JSON_BYTES = 46 * 1024 * 1024
@@ -643,6 +646,125 @@ def save_winner(run_id: object, round_number: object) -> dict[str, object]:
     return {**winner, "normalUrl": f"/normal-loop-output/{normalized_id}/final/normal.png"}
 
 
+def store_maps(payload: dict[str, object], output_root: Path = OUTPUT_ROOT) -> dict[str, object]:
+    """Keep the normal, height and AO maps of a replaced image as one new run, laid out like a generated round.
+
+    Everything is validated and written to a staging folder first; the run only appears once all three maps are in.
+    """
+    run_id = validate_run_id(payload.get("runId"))
+    parameters, _warnings = validate_parameters(payload.get("parameters"))
+    filename = safe_filename(payload.get("filename"))
+    kinds = {kind: decode_upload(payload.get(kind), kind) for kind in ("normal", "height", "ao")}
+    sizes: set[tuple[int, int]] = set()
+    for kind, data in kinds.items():
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                if image.format != "PNG":
+                    raise RequestError(f"{kind} must be a PNG")
+                sizes.add(image.size)
+                image.load()
+        except (UnidentifiedImageError, OSError) as exc:
+            raise RequestError(f"{kind} is not a readable PNG") from exc
+    if len(sizes) != 1:
+        raise RequestError("normal, height and AO maps must have the same size")
+    width, height = sizes.pop()
+
+    run_dir = safe_run_directory(run_id, output_root)
+    round_dir = run_dir / "round-01"
+    if round_dir.exists():
+        raise RequestError("this run already has maps")
+    output_root.resolve().mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = run_dir / f".store-{uuid.uuid4().hex}.tmp"
+    staging_dir.mkdir()
+    timestamp = datetime.now(timezone.utc).isoformat()
+    try:
+        for kind, data in kinds.items():
+            (staging_dir / f"{kind}.png").write_bytes(data)
+        _write_json(staging_dir / "round.json", {
+            "runId": run_id,
+            "roundNumber": 1,
+            "sourceFilename": filename,
+            "createdAt": timestamp,
+            "parameters": parameters,
+            "width": width,
+            "height": height,
+            "replacedOriginal": True,
+            "artifacts": {"normal": "normal.png", "height": "height.png", "ao": "ao.png"},
+        })
+        staging_dir.rename(round_dir)
+    except BaseException:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+    relative_base = f"/normal-loop-output/{run_id}/round-01"
+    return {
+        "runId": run_id,
+        "createdAt": timestamp,
+        "parameters": parameters,
+        "normalUrl": relative_base + "/normal.png",
+        "heightUrl": relative_base + "/height.png",
+        "aoUrl": relative_base + "/ao.png",
+    }
+
+
+def _export_path(export_id: object, root: Path) -> Path:
+    """Resolve an export id to a file directly inside the exports folder, or refuse it."""
+    if not isinstance(export_id, str) or not EXPORT_ID_PATTERN.fullmatch(export_id):
+        raise RequestError("invalid export id")
+    resolved_root = root.resolve()
+    path = (resolved_root / export_id).resolve()
+    if path.parent != resolved_root:
+        raise RequestError("invalid export id")
+    return path
+
+
+def save_export(payload: dict[str, object], root: Path = EXPORTS_ROOT) -> dict[str, object]:
+    """Keep a downloaded Godot ZIP in the export history. The folder is outside textures/ and git-ignored."""
+    name = payload.get("name")
+    data_base64 = payload.get("zipBase64")
+    if not isinstance(name, str) or not name.strip():
+        raise RequestError("name is required")
+    if not isinstance(data_base64, str) or not data_base64:
+        raise RequestError("zipBase64 is required")
+    try:
+        data = base64.b64decode(data_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise RequestError("zipBase64 is not valid base64") from exc
+    if not data.startswith(b"PK\x03\x04"):
+        raise RequestError("the export is not a ZIP file")
+    base_name = re.sub(r"\.zip$", "", name.strip(), flags=re.IGNORECASE)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", base_name)[:80].strip("._") or "export"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    export_id = f"{stamp}-{uuid.uuid4().hex[:6]}_{stem}.zip"
+    root.mkdir(parents=True, exist_ok=True)
+    path = _export_path(export_id, root)
+    temporary = path.with_suffix(".zip.tmp")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
+    return {"id": export_id, "name": f"{stem}.zip", "size": len(data), "createdAt": datetime.now(timezone.utc).isoformat()}
+
+
+def list_exports(root: Path = EXPORTS_ROOT) -> dict[str, object]:
+    if not root.is_dir():
+        return {"exports": []}
+    entries = []
+    for path in root.iterdir():
+        if not path.is_file() or not EXPORT_ID_PATTERN.fullmatch(path.name):
+            continue
+        entries.append({"id": path.name, "name": path.name.split("_", 1)[1], "size": path.stat().st_size, "createdAt": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()})
+    entries.sort(key=lambda entry: str(entry["id"]), reverse=True)
+    return {"exports": entries}
+
+
+def delete_export(export_id: object, root: Path = EXPORTS_ROOT) -> dict[str, object]:
+    path = _export_path(export_id, root)
+    if not path.is_file():
+        return {"id": export_id, "deleted": False}
+    path.unlink()
+    return {"id": export_id, "deleted": True}
+
+
 def delete_runs(run_ids: object) -> dict[str, object]:
     """Delete generated catalog runs. Runs of the tuning page are kept."""
     if not isinstance(run_ids, list) or len(run_ids) > 10_000:
@@ -709,6 +831,12 @@ class NormalLoopHandler(SimpleHTTPRequestHandler):
         if self.path == "/api/health":
             self._send_json(200, runtime_status())
             return
+        if urlparse(self.path).path == "/api/exports":
+            self._send_json(200, list_exports())
+            return
+        if urlparse(self.path).path == "/api/exports/file":
+            self._send_export_file()
+            return
         if self.path == "/api/presets":
             try:
                 self._send_json(200, settings_options())
@@ -723,7 +851,10 @@ class NormalLoopHandler(SimpleHTTPRequestHandler):
             "/api/save": self._save_winner,
             "/api/cancel": self._cancel,
             "/api/delete-runs": self._delete_runs,
+            "/api/store-maps": self._store_maps,
             "/api/manifest": self._save_manifest,
+            "/api/exports/save": self._save_export,
+            "/api/exports/delete": self._delete_export,
         }
         handler = routes.get(urlparse(self.path).path)
         if handler is None:
@@ -775,6 +906,34 @@ class NormalLoopHandler(SimpleHTTPRequestHandler):
 
     def _delete_runs(self) -> None:
         self._send_json(200, delete_runs(self._read_json().get("runIds")))
+
+    def _store_maps(self) -> None:
+        self._send_json(200, store_maps(self._read_json()))
+
+    def _save_export(self) -> None:
+        self._send_json(200, save_export(self._read_json()))
+
+    def _delete_export(self) -> None:
+        self._send_json(200, delete_export(self._read_json().get("id")))
+
+    def _send_export_file(self) -> None:
+        from urllib.parse import parse_qs
+
+        export_id = parse_qs(urlparse(self.path).query).get("id", [""])[0]
+        try:
+            path = _export_path(export_id, EXPORTS_ROOT)
+        except RequestError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
+        if not path.is_file():
+            self._send_json(404, {"error": "export not found"})
+            return
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _cancel(self) -> None:
         payload = self._read_json()

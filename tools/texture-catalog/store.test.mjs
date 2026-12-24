@@ -223,7 +223,7 @@ test("browser entrypoint and service modules parse as native modules", async () 
     const normalMapSource = await readFile(new URL("./normal-map.js", import.meta.url), "utf8");
     const normalMapModuleUrl = `data:text/javascript;base64,${Buffer.from(normalMapSource).toString("base64")}`;
     const moduleExports = new Map();
-    for (const fileName of ["llm.js", "store.js", "normal-map.js", "normal-map-export.js", "normal-map-presets.js", "quality.js", "ai-review.js"]) {
+    for (const fileName of ["llm.js", "store.js", "normal-map.js", "normal-map-export.js", "normal-map-presets.js", "quality.js", "ai-review.js", "crop.js", "seamless.js", "export-history.js"]) {
         let source = await readFile(new URL(`./${fileName}`, import.meta.url), "utf8");
         if (fileName === "normal-map-presets.js") source = source.replace('from "./normal-map.js"', `from "${normalMapModuleUrl}"`);
         if (fileName === "ai-review.js") {
