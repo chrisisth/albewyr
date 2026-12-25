@@ -10,6 +10,21 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 - **Keyboard:** Ctrl+S saves, Ctrl+E exports, arrow keys move between images, Esc closes.
 - **Read-only MCP server** lets an agent search the catalog.
 
+<div align="center">
+
+### Need help? Just ask!
+
+**1.** Click the **Ask DeepWiki** button below.<br>
+**2.** Find the question box at the **bottom** of the new page.<br>
+**3.** Type your question, for example: *"Where can I set the export path for the assets.zip file?"*<br>
+**4.** Press **Enter**.
+
+<a href="https://deepwiki.com/chrisisth/albewyr"><img src="docs/images/ask-deepwiki.svg" alt="Got a question? Just ask" width="380"></a>
+
+<sub>Multilingual. Answers are AI-generated and can be wrong.</sub>
+
+</div>
+
 ## Screenshots
 
 The catalog list with the selection tools, quality check and render map controls:
