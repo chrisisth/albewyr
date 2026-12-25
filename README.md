@@ -12,7 +12,7 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 <div align="center">
 
-### Need help? Just ask!
+### Any Questions ?!
 
 **1.** Click the **Ask DeepWiki** button below.<br>
 **2.** Find the question box at the **bottom** of the new page.<br>
