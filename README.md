@@ -14,10 +14,10 @@ Albewyr catalogs game textures and turns albedo images into normal maps, entirel
 
 ### Any Questions ?!
 
-**1.** Click the **Ask DeepWiki** button below.<br>
-**2.** Find the question box at the **bottom** of the new page.<br>
-**3.** Type your question, for example: *"Where can I set the export path for the assets.zip file?"*<br>
-**4.** Press **Enter**.
+**1.** **Click** the red **button** below.<br>
+**2.** **Find** the question **box at** the **bottom** of the new page.<br>
+**3.** **Type** your **question**, for example: *"Where can I set the export path for the assets.zip file?"*<br>
+**4.** Click **Arrow** or press **Enter**.
 
 <a href="https://deepwiki.com/chrisisth/albewyr"><img src="docs/images/ask-deepwiki.svg" alt="Got a question? Just ask" width="380"></a>
 
